@@ -404,7 +404,7 @@ def coil_header():
     n = 4
     o = [male_block(n)]
     for i in range(n):
-        o.append(pin((i - 1.5) * D.PITCH, 0, -3.0, D.SPACER_H + 6.0))
+        o.append(pin((i - 1.5) * D.PITCH, 0, -3.0, D.SPACER_H + 6.0, material=tin()))     # silver in photo 09
     return join("coil_header", o)
 
 
@@ -690,12 +690,9 @@ def coin():
     d, h = D.COIN["d"], D.COIN["h"]
     r = d / 2
     o = lathe("coin", [(0, -h / 2), (r - .25, -h / 2), (r, -h / 2 + .25), (r, h / 2 - .25), (r - .25, h / 2), (0, h / 2)], mat("copper", "#b06a40", .3, 1.0), 96)
-    a = label_quad("face", 0, 0, h / 2 + .004, d, d, tex_mat("coin_face", "coin", bump=.12))
-    disc = plate("face", circle(0, 0, r - .25, 72), [], h / 2, h / 2 + .01, tex_mat("coin_face", "coin", bump=.12), uv=(-r, -r, d, d))
-    bpy.data.objects.remove(a, do_unlink=True)
-    b = bake(disc.copy(), Matrix.Identity(4))
-    bpy.data.objects.remove(b, do_unlink=True)
-    return join("coin", [o, disc])
+    face = lambda: plate("face", circle(0, 0, r - .25, 72), [], h / 2, h / 2 + .01, tex_mat("coin_face", "coin", bump=.35), uv=(-r, -r, d, d))
+    back = bake(face(), Matrix.Rotation(pi, 4, "X"))
+    return join("coin", [o, face(), back])
 
 
 def foot():

@@ -174,7 +174,7 @@ def main():
         area("back", (-60, 330, 280), (0, 0, 80), 280, 14 * k, (.96, .98, 1), sy=120)
         area("wall", (-120, 120, 520), (-160, 690, 260), 420, 26 * k, (.97, .98, 1))
         camera((286, -352, 190), (4, -16, 84), 74, fstop=8, focus=(20, -40, 90))
-        render(S, n.px, 4 / 5, n.spp)
+        render(S, n.px, 4 / 5, n.spp, exposure=.3)
     elif S == "exploded":
         parts.DETAIL = .4
         P = parts.build() | wires.build()

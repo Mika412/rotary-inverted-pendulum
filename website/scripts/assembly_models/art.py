@@ -346,13 +346,13 @@ def sleeve():
 def coin():
     """A plain 2p-sized disc: rim, beading and a numeral. Not a reproduction of the coin's design."""
     d = D.COIN["d"]
-    a = Art("coin", d, d, 40, base="#a5673f", rough=.34, height=110)
+    a = Art("coin", d, d, 40, base="#8a4b2a", rough=.34, height=110)
     a.metal[:] = 255
-    a.disc(d / 2, d / 2, d / 2 - .1, height=170); a.disc(d / 2, d / 2, d / 2 - .9, height=110)
+    a.disc(d / 2, d / 2, d / 2 - .1, colour="#c98d62", height=170); a.disc(d / 2, d / 2, d / 2 - .9, colour="#8a4b2a", height=110)
     for i in range(96):
         t = 2 * np.pi * i / 96
-        a.disc(d / 2 + np.cos(t) * (d / 2 - 1.5), d / 2 + np.sin(t) * (d / 2 - 1.5), .22, height=150)
-    a.text("2", d / 2, d / 2, size=9, w=1.5, colour="#ad6f46", height=165, rough=.3)
+        a.disc(d / 2 + np.cos(t) * (d / 2 - 1.5), d / 2 + np.sin(t) * (d / 2 - 1.5), .22, colour="#c98d62", height=150)
+    a.text("2", d / 2, d / 2, size=13, w=2.0, colour="#cf9468", height=165, rough=.3)
     a.metal[:] = 255
     a.save(grain=3)
 

@@ -371,6 +371,10 @@ def join(name, objs):
         bpy.ops.object.join()
     o = bpy.context.view_layer.objects.active
     o.name = o.data.name = name
+    uvs = o.data.uv_layers
+    if uvs and not any(u.active_render for u in uvs):       # joining onto a mesh without UVs leaves no active map
+        uvs[0].active_render = True
+        uvs.active_index = 0
     return o
 
 

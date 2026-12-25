@@ -12,7 +12,7 @@ from lib import V, box, cyl, frames, join, lathe, mat, smooth_path, tube
 from parts import arm_frame, dome, solder, tin, ENC_SOCKET_H
 
 PALETTE = {"red": "#d8301f", "yellow": "#e0a514", "blue": "#1d2390", "green": "#0b5b3c", "black": "#151516", "white": "#e8e6df"}
-POWER_RED = "#c3161b"
+POWER_RED = "#ab181b"
 
 
 def pvc(c, power=False):

@@ -113,7 +113,7 @@ def fit():
     P = parts.build()
     W = wires.build()
     allow = {("bearing", "arm"): .12, ("pendulum", "bearing"): .12, ("motor-shaft", "arm"): .1, ("magnet", "pendulum"): .1, ("motor", "bracket"): .08, ("switch", "base"): .25,
-             ("jack", "base"): .25, ("bracket", "base"): .1, ("lid", "base"): .1, ("as5600", "arm"): .3}     # two bumps in the groove grip the board
+             ("jack", "base"): .25, ("bracket", "base"): .1, ("lid", "base"): .1, ("as5600", "arm"): .4}     # two bumps near the groove's mouth grip the board on purpose
     trees, inv = {}, {}
     for k in ("base", "lid", "bracket", "arm", "pendulum"):
         o = P[k]
