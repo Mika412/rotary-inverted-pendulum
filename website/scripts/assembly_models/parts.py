@@ -133,6 +133,7 @@ def printed(name, colour, *, absorb=None, rim=None, up=None, layer=.2, raster=.4
 
 
 def blue(): return printed("pla_blue", "#84b8fb", absorb=("#3f80f2", .07), trans=.48, sss=.62, scale=3.0, rough=.22, streak=.018, aniso=.6, gloss=.75, relief=.013, rim=69.5, vary=.42)
+def blue_arm(): return printed("pla_blue_arm", "#84b8fb", absorb=("#6fa3f5", .025), trans=.26, sss=.62, scale=3.0, rough=.22, streak=.018, aniso=.6, gloss=.75, relief=.013, vary=.42)          # hollow print, solid mesh: less tint through it
 NEON = dict(sss=.4, scale=1.4, rough=.38, streak=.03, aniso=.3, emit=.05, relief=.012, vary=.4)
 def neon(): return printed("pla_neon", "#d2e600", **NEON)
 def neon_flat(): return printed("pla_neon_flat", "#d2e600", up="y", **NEON)
@@ -460,22 +461,30 @@ def motor():
     paint = mat("motor_paint", "#101114", .30, .0, coat=.35, coat_rough=.25, bump=(.6, .01))
     face = mat("motor_face", "#ddd6c8", .27, 1.0, aniso=.55, rough_noise=.05)
     lam = mat("lamination", "#a9acaf", .38, 1.0)
-    o = [plate("rear", cham(w, 4.6), [circle(*p, 1.7, 20) for p in h4] + [circle(0, 0, 6.0, 40)], 0, 7.2, mat("motor_rear", "#b9bbbd", .4, 1.0), paint, r=.25)]
-    o.append(cyl("rearcap", 6.05, 1.0, (0, 0, .9), mat("motor_rear", "#b9bbbd", .4, 1.0)))
-    for p in h4:
-        o.append(lathe("screw", [(0, .7), (.8, .7), (.9, 1.0), (1.5, 1.0), (1.55, .5), (1.55, 0.2)][::-1], steel(), 24, loc=(*p, .1)))
-    z = 7.2
-    while z < 13.2 - 1e-6:                      # lamination stack, .5 mm sheets
-        q = plate("lam", cham(w - .2, 5.6), [], z + .03, z + .47, lam, r=.05)
-        q.data.materials.append(paint)       # painted on the flats, bare steel at the corners
+    rear = mat("motor_rear", "#141517", .42, .0, coat=.15, bump=(.9, .02))
+    L0, L1, C0, C1 = 7.8, H - 7.8, 10.1, H - 9.6            # photo: stack 7.8 mm in from either end, 3.3 mm of it bare at the corners
+    o = [plate("rear", cham(w, 4.4), [circle(*p, 2.7, 32) for p in h4] + [circle(0, 0, 5.6, 48)], 0, L0, rear, paint, r=.25)]
+    o.append(lathe("rearbrg", [(0, .55), (2.4, .55), (2.5, .75), (2.9, .75), (3.0, .5), (5.2, .5), (5.45, .7), (5.6, 1.6)][::-1], mat("bearing_grey", "#7d7a75", .38, 1.0), 48))
+    for x, y in h4:                               # countersunk M3 cross-head screws, bright in the black rear
+        o.append(cyl("well", 2.7, .1, (x, y, 1.9), void(), seg=28))
+        o.append(lathe("screw", [(0, .55), (1.6, .42), (2.15, .75), (2.25, 1.9)][::-1], steel(), 32, loc=(x, y, 0)))
+        o += [box("cross", (2.3, .5, .3), (x, y, .52), void()), box("cross", (.5, 2.3, .3), (x, y, .52), void())]
+    e = 13.65
+    corner = [(e, -w / 2), (w / 2 - 4.4, -w / 2), (w / 2, -w / 2 + 4.4), (w / 2, -e), (e + 1.2, -e), (e, -e - 1.2)]
+    for q in range(4):
+        rot = [(x * math.cos(q * pi / 2) - y * math.sin(q * pi / 2), x * math.sin(q * pi / 2) + y * math.cos(q * pi / 2)) for x, y in corner]
+        o.append(plate("post", rot, [], L0 - .3, C0, paint, r=.12)); o.append(plate("post", rot, [], C1, L1 + .3, paint, r=.12))
+    z = L0
+    while z < L1 - 1e-6:                          # lamination stack, .5 mm sheets
+        q = plate("lam", cham(w - .12, 5.3), [], z + .03, min(z + .47, L1), paint, r=.05)
+        q.data.materials.append(lam)              # painted on the flats, bare steel at the corners
         for f_ in q.data.polygons:
-            if max(abs(f_.normal.x), abs(f_.normal.y)) > .93:
+            if min(abs(f_.normal.x), abs(f_.normal.y)) > .5:
                 f_.material_index = 3
         o.append(q)
         z += .5
-    o.append(plate("lamcore", cham(w - 1.0, 6.9), [], 7.1, 13.3, mat("lam_dark", "#2b2c2e", .6, .6)))
-    end = plate("front", cham(w, 4.6), [circle(*p, 1.45, 28) for p in h4], 13.2, H, face, paint, r=.0)
-    o.append(end)
+    o.append(plate("lamcore", cham(w - 1.0, 6.9), [], L0 - .1, L1 + .1, mat("lam_dark", "#2b2c2e", .6, .6)))
+    o.append(plate("front", cham(w, 4.4), [circle(*p, 1.45, 28) for p in h4], L1, H, face, paint, r=.0))
     for p in h4:                                 # M3 threads: a stack of thin crests
         prof = []
         zz = H
@@ -534,11 +543,17 @@ def motor_plug():
 
 
 def motor_heatsink():
+    """Black anodised, cross-cut into 11 x 13 flat pins (photo). Pins point down from the motor's rear."""
     l, w, h = D.HEATSINK
-    o = finned(l, w, h, 3.0, 9, 1.0, 1.5)
-    bake(o, Matrix.Rotation(pi, 4, "X"))
-    pad = box("pad", (l - 1, w - 1, .3), (0, 0, .0), mat("thermal_pad", "#8fa7bd", .7))
-    return join("motor_heatsink", [o, pad])
+    blk = mat("anodised", "#17181a", .36, .75, bump=(.5, .004))
+    o = [box("base", (l, w, 1.8), (0, 0, -.9 - .3), blk, .15, 1)]
+    nx, ny = 11, 13
+    for i in range(nx):
+        for j in range(ny):
+            x, y = (i - (nx - 1) / 2) * (l - 2.1) / (nx - 1), (j - (ny - 1) / 2) * (w - .9) / (ny - 1)
+            o.append(box("pin", (2.0, .85, h - 1.9), (x, y, -2.0 - (h - 1.9) / 2), blk, .08, 1))
+    pad = box("pad", (l - 1, w - 1, .3), (0, 0, -.15), mat("thermal_pad", "#c9ced2", .7))
+    return join("motor_heatsink", [*o, pad])
 
 
 # --- panel parts ---------------------------------------------------------------------------------------
@@ -717,7 +732,7 @@ def build(driver="drv8825", arm=0.0, swing=0.0, shaft_angle=None):
     put("lid", stl("lid", "lid.stl", blue()), T((0, 0, D.LID_Z)))
     put("bracket", stl("bracket", "motor plate.stl", neon()), T((0, 0, D.PLATE_Z)) @ Matrix.Rotation(D.PLATE_ROT, 4, "Z"))
     A = arm_frame(arm)
-    put("arm", stl("arm", "arm.stl", blue()), A)
+    put("arm", stl("arm", "arm.stl", blue_arm()), A)
     # pendulum mesh: pivot axis +y towards the arm, rod along +z; hangs at swing = 0
     PM = A @ T((D.PEND_X, 0, D.AXIS_Z)) @ Matrix.Rotation(swing, 4, "X") @ pend_axes()
     put("pendulum", stl("pendulum", "pendulum.stl", neon_flat()), PM)

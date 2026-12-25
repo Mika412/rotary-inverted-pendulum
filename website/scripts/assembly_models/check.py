@@ -102,7 +102,7 @@ def size():
     top = max((sh.matrix_world @ v.co).z for v in sh.data.vertices)
     expect(abs(top - (D.MOTOR_FACE_Z + D.SHAFT_L)) < .05, f"shaft tip at z = {top:.2f}")
     expect(top < D.ARM_Z + D.ARM_BORE_DEPTH, f"shaft stops {D.ARM_Z + D.ARM_BORE_DEPTH - top:.2f} mm short of the bore's end")
-    expect(D.MOTOR_FACE_Z + D.PILOT_H <= D.LID_Z, f"motor pilot clears the lid by {D.LID_Z - D.MOTOR_FACE_Z - D.PILOT_H:.2f} mm")
+    expect(D.LID_Z < D.MOTOR_FACE_Z + D.PILOT_H < D.LID_Z + 2, f"the motor's pilot ring sits {D.MOTOR_FACE_Z + D.PILOT_H - D.LID_Z:.2f} mm up inside the lid's 2 mm thick hole (video)")
 
 
 def fit():

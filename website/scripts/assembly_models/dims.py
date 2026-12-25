@@ -89,7 +89,7 @@ CAP_CER = {"plus": "A4", "minus": "C4"}                             # photo
 
 # --- motor (spec, cross-checked) -------------------------------------------
 MOTOR_W = 42.3
-MOTOR_BODY = 22.0       # bom.md; the bracket photo fits 20-22 mm best (shops also list 23)
+MOTOR_BODY = 23.0       # 17HS4023 on the rear label; the side photo measures 23.7-24.3
 PLATE_LIP = 2.0         # mesh: the motor rests on the four corner webs, 2 mm thick
 MOTOR_Z = PLATE_Z + PLATE_LIP
 MOTOR_FACE_Z = MOTOR_Z + MOTOR_BODY
@@ -98,7 +98,7 @@ SHAFT_D, SHAFT_FLAT, SHAFT_L = 5.0, 4.5, 21.0   # spec: "ø5 x 21 mm, D-shaped t
 # mesh: the bore's flat faces the arm's tip, so the shaft's flat does too
 MOTOR_PLUG = {"ways": 6, "pitch": 2.0, "used": (1, 3, 4, 6)}     # photo: PH-style plug, 16 mm wide, 4 wires
 MOTOR_HOLES = 31.0
-HEATSINK = (40.0, 40.0, 11.0)   # spec: NEMA17 pattern
+HEATSINK = (40.0, 40.0, 11.0)   # spec: NEMA17 pattern; photo: black, cross-cut into flat pins
 HEATSINK_ROT = math.pi / 4      # mesh: the bracket's opening is a 40.2 mm square turned 45 degrees
 
 # --- arm (mesh) --------------------------------------------------------------
@@ -151,7 +151,7 @@ WIRES = [
     dict(id="enable", net="ENABLE", a="E13", b="E10", colour="yellow", seen=True, via=[(3.95, 12.6, 1.9), (3.75, 11.6, 2.5), (3.85, 10.5, 1.9)]),
     dict(id="dir", net="DIR", a="H13", b="L10", colour="green", seen=True, via=[(7.6, 12.7, .8), (9, 11.9, .7), (10.4, 10.9, .7), (11, 10.3, .8)]),
 ]
-HOOKUP_OD, POWER_OD, THIN_OD, LOOM_OD = 1.15, 2.6, 1.2, .85       # photo
+HOOKUP_OD, POWER_OD, THIN_OD, LOOM_OD = 1.15, 2.6, 1.2, .62       # photo
 # Bridges of solder between neighbouring holes that complete each net.
 BRIDGES = [("E3", "E4"), ("F3", "F4"), ("K3", "K4"), ("L3", "L4"), ("G3", "G4"), ("H3", "H4"), ("I3", "I4"), ("J3", "J4"),
            ("A3", "A4"), ("A4", "A5"), ("A5", "A6"), ("A6", "A7"), ("A7", "A8"), ("C4", "C5"), ("C5", "C6"), ("C6", "C7"),
@@ -163,8 +163,10 @@ BRIDGES_DRV8825 = [("F10", "G10"), ("G10", "H10"), ("G10", "G9"), ("H10", "H9"),
 BRIDGES_TMC2209 = []                                                                              # MS1 = 5 V, MS2 open (pulled low); no RESET-SLEEP bridge
 JACK_LEADS = {"GND": ["C7", "K20", "K19"], "+12 V": ["A6"]}       # leads from the jack (the 12 V one through the switch)
 ENCODER = {"SDA": ("E19", "white"), "SCL": ("F19", "yellow"), "VCC": ("J18", "red"), "GND": ("K18", "black")}
-# Plug end of the coil cable. The four colours and their order on the motor are in
-# the photo; which header pin each goes to is not, and varies between suppliers.
-COILS = {"G3": "blue", "H3": "red", "I3": "black", "J3": "green"}
+# The motor cable is a ribbon of four, 1 m long. Its own order (photo) is red, blue,
+# green, black, and the two coils are the neighbouring pairs. No photo shows which way
+# round the plug sits on the header; the wrong way round makes the motor turn backwards.
+RIBBON = ["red", "blue", "green", "black"]
+COILS = dict(zip(("G3", "H3", "I3", "J3"), RIBBON))
 MOTOR_PLUG_ORDER = ["red", "black", "blue", "green"]               # photo, from the USB side
 PINS = {"dir": "D2", "step": "D9", "enable": "D5", "sda": "A4", "scl": "A5"}

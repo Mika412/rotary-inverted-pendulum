@@ -164,16 +164,18 @@ def main():
     lib.reset(); gpu()
     S = n.shot
     if S == "hero":
-        th = .32
+        th = -.12
         parts.DETAIL = .35
         P = parts.build(arm=th, swing=pi) | wires.build(arm=th)
         world(.5, "#ffffff", "#8d97a2"); backdrop(colour="#e4e7ea")
         k = 1e5
         area("key", (-270, -170, 330), (0, 0, 70), 140, 12 * k, (1, .97, .93))
-        area("strip", (330, -40, 170), (0, 0, 60), 60, 9 * k, (.95, .975, 1), sy=300)
+        area("strip", (300, 190, 190), (0, 0, 70), 60, 8 * k, (.95, .975, 1), sy=300)
         area("back", (-60, 330, 280), (0, 0, 80), 280, 14 * k, (.96, .98, 1), sy=120)
         area("wall", (-120, 120, 520), (-160, 690, 260), 420, 26 * k, (.97, .98, 1))
-        camera((286, -352, 190), (4, -16, 84), 74, fstop=8, focus=(20, -40, 90))
+        area("soft", (320, -330, 200), (0, 0, 60), 260, 6 * k)
+        bpy.data.objects["sweep"].rotation_euler = (0, 0, math.radians(37))
+        camera((392, -196, 214), (0, -12, 82), 74, fstop=9, focus=(20, -10, 90))
         render(S, n.px, 4 / 5, n.spp, exposure=.3)
     elif S == "exploded":
         parts.DETAIL = .4
@@ -186,9 +188,25 @@ def main():
         area("back", (-60, 380, 520), (0, 0, 200), 420, 26 * k, (.96, .98, 1), sy=160)
         camera((760, -700, 400), (0, -12, 190), 70)
         render(S, n.px, 3 / 4.6, n.spp)
+    elif S in ("cables", "loop"):
+        parts.DETAIL = .5
+        P = parts.build(arm=-.25 if S == "loop" else 0) | wires.build(arm=-.25 if S == "loop" else 0)
+        world(.75, "#ffffff", "#a3acb6"); backdrop(0, "#e4e7ea")
+        k = 1e5
+        area("key", (-230, -190, 340), (0, 0, 60), 150, 11 * k, (1, .97, .93))
+        area("strip", (300, -60, 230), (0, 0, 50), 70, 8 * k, (.95, .975, 1), sy=260)
+        if S == "cables":                         # everything the box, lid and arm hide
+            hide(P, "base", "lid", "arm", "pendulum", "as5600", "encoder-*", "bearing", "magnet", "coin", "enc-*", "foot*")
+            camera((-150, -300, 215), (-3, -4, 40), 74)
+            render(S, n.px, 1.25, n.spp)
+        else:
+            area("low", (-260, 160, 150), (0, 20, 85), 120, 4 * k)
+            bpy.data.objects["sweep"].rotation_euler = (0, 0, math.radians(120))
+            camera((-190, 165, 205), (0, 14, 84), 92)
+            render(S, n.px, 1.25, n.spp)
     elif S in ("step-motor", "step-driver"):
         parts.DETAIL = .5
-        P = parts.build() | wires.build()
+        P = parts.build() | wires.build(motor_lift=66 if S == "step-motor" else 0)
         k = 1e5
         world(.62, "#ffffff", "#98a2ad")
         area("key", (-230, -190, 340), (0, 0, 60), 150, 12 * k, (1, .97, .93))
@@ -199,7 +217,7 @@ def main():
             for i in ids:
                 P[i].matrix_world = Matrix.Translation((0, 0, dz)) @ P[i].matrix_world
         if S == "step-motor":
-            hide(P, "lid", "arm", "pendulum", "as5600", "encoder-*", "bearing", "magnet", "coin", "coil-*", "enc-*", "foot*")
+            hide(P, "lid", "arm", "pendulum", "as5600", "encoder-*", "bearing", "magnet", "coin", "enc-*", "foot*")
             lift(66, "bracket", "motor", "motor-shaft", "motor-plug", "motor-heatsink")
             camera((-215, -318, 372), (0, 0, 70), 72)
             render(S, n.px, 1.15, n.spp, transparent=True)

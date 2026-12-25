@@ -11,6 +11,7 @@ import dims as D
 from lib import V, box, cyl, frames, join, lathe, mat, smooth_path, tube
 from parts import arm_frame, dome, solder, tin, ENC_SOCKET_H
 
+RIBBON_COL = {"red": "#c4222b", "blue": "#1c2c66", "green": "#0f5f55", "black": "#141416"}     # photo: the motor cable
 PALETTE = {"red": "#d8301f", "yellow": "#e0a514", "blue": "#1d2390", "green": "#0b5b3c", "black": "#151516", "white": "#e8e6df"}
 POWER_RED = "#ab181b"
 
@@ -113,7 +114,7 @@ def route(name, pts, od, colour, step=.5, power=False, sides=14):
     return tube(name, smooth_path(pts, step), od / 2, pvc(colour, power), sides)
 
 
-def build(as_photo=False, arm=0.0, driver="drv8825"):
+def build(arm=0.0, driver="drv8825", motor_lift=0.0):          # motor_lift: the motor is held this far above its seat
     W = {}
     for w in D.WIRES:
         W[w["id"]] = board_wire(w["id"], w)
@@ -134,7 +135,7 @@ def build(as_photo=False, arm=0.0, driver="drv8825"):
     sh = mat("shrink_red", "#b5181d", .42, sss=.2, sss_scale=.8, bump=(.8, .02))
     n = lambda a, b: cut(red, a, b)
     W["shrink-plus"] = join("shrink-plus", [taper("shrink", n(0, 4.0), [(0, 1.15), (.15, 1.2), (.8, 1.25), (1, 1.6)], sh), taper("shrink", n(3.2, 15.5), [(0, 1.45), (.12, 1.72), (.95, 1.72), (1, 1.62)], sh)])
-    sw_col = "black" if as_photo else "red"
+    sw_col = "black"                              # as built: live +12 V in black, so the guide labels it
     a6 = V(D.hole("A6"))
     blk = smooth_path([a6 + V((0, 0, -.6)), a6 + V((0, 0, 1.2)), V((2.4, 28.9, 16.5)), V((.6, 25, 23.0)), V((-2.9, 18.0, 28.6)), V((-4.9, 11.0, 31.2)), V((-4.7, 2, 32.1)), V((-2.4, -6, 32.3)), V((3.4, -12.0, 32.3)), V((10.6, -14, 31.9)),
                        V((17.4, -12.3, 31.3)), V((21.8, -7.3, 31.2)), V((23.2, 0, 31.0)), V((22.9, 6.5, 29.9)), e1, e1 - d1 * 1.5], .7)
@@ -162,13 +163,17 @@ def build(as_photo=False, arm=0.0, driver="drv8825"):
     a_ = lambda x, y, z: A @ V((x, y, z))
     slot = [(-13, 0), (-10, 0), (-7.5, -.4), (-6, -1.75), (-4.5, -3.9), (-2.5, -5.45), (0, -6), (2.5, -5.45), (4.5, -3.9), (6, -1.75), (7.5, -.4), (10, 0), (16, 0), (23, 0), (29.5, 0)]
     lx, ly = D.LID_BOSS
-    inside = [V((-27.2, 20.8, 13.2)), V((-29.4, 25.0, 13.3)), V((-33.6, 28.0, 14.6)), V((-37.2, 30.0, 19)), V((-38.0, 31.8, 27)), V((-37.2, 34.2, 36.5)), V((-33.5, 36.5, 47)), V((-24.5, 36.5, 57)), V((-13, 34.0, 64.0)), V((-4.5, 30.3, 66.6)), V((lx, ly, 69.5)), V((lx, ly, 73.0)), V((lx, ly, 76.8)), V((lx, ly, 80.6))]
-    tail = a_(-13, 0, 2.2)
-    if abs(arm) < .3:
-        outside = [V((lx, ly - .8, 83.2)), V((lx, ly - 4.0, 84.2)), V((lx, ly - 8.2, 81.4)), V((lx, ly - 10.8, 78.3)), tail + (tail - a_(-10, 0, 2.2)).normalized() * 1.2]
-    else:
-        side = a_(-19, 0, 4)
-        outside = [V((lx, ly, 83)).lerp(side, .35) + V((0, 0, 2.5)), V((lx, ly, 83)).lerp(side, .75), a_(-16, 0, 2.8)]
+    # The spare length stands up in a loop as tall as the arm, so the arm can turn both ways.
+    # It comes up through the notched post on the lid. IMG_8345 shows it in the slot beside the post;
+    # the rig's owner says that is wrong, so do not match that photo here.
+    # Inside, measured on the bay photo: under the Nano's edge beside REF, then up the back corner.
+    rise = [V((-27.4, 21.5, 13.2)), V((-29.2, 27.0, 13.6)), V((-32.6, 32.4, 15.2)), V((-35.2, 35.2, 18.4)), V((-36.2, 34.6, 23)), V((-36.5, 34.6, 26.5)), V((-36.5, 35.8, 30)), V((-36.5, 37.2, 35)),
+            V((-36.5, 37.4, 41)), V((-36.2, 36.8, 47)), V((-35.2, 35.6, 53)), V((-30.0, 34.2, 58.5)), V((-20.0, 32.6, 62.0)), V((-11.5, 30.8, 64.0))]
+    inside = [*rise, V((-4.5, 29.0, 65.5)), V((lx, ly, 69.5)), V((lx, ly, 74.0)), V((lx, ly, 80.0)), V((lx, ly - .1, 86)), V((lx, ly - .3, 93)), V((lx, ly - 1.4, 99))]
+    up = [a_(-19.2, 0, 21), a_(-19.0, 0, 15), a_(-18.8, 0, 10.5), a_(-17.4, 0, 7.0), a_(-15.4, 0, 3.4)]
+    top = inside[-1].lerp(up[0], .5)
+    top.z = 104.0
+    outside = [top, *up]
     hub = [a_(x, y, 2.2) for x, y in slot]
     center = smooth_path([*inside, *outside, *hub], .5)
     L = [0.0]
@@ -178,9 +183,9 @@ def build(as_photo=False, arm=0.0, driver="drv8825"):
     i_in = min(range(len(center)), key=lambda i: (center[i] - hub[0]).length)
     s_in = L[i_in]
     fr = frames(center)
-    R0, pitch = .72 * D.LOOM_OD, 15.0
+    R0, pitch = .72 * D.LOOM_OD, 12.0
     runs = {n: [] for n in names}
-    order = {"GND": -1.5, "VCC": -.5, "SCL": .5, "SDA": 1.5}          # photo: black lowest, red beside it
+    order = {"VCC": -1.5, "GND": -.5, "SCL": .5, "SDA": 1.5}          # photo: red lowest, then black
     for i, (p, (t, nn, b)) in enumerate(zip(center, fr)):
         k = min(1, max(0, (L[i] - (s_in - 5)) / 5))
         k = k * k * (3 - 2 * k)
@@ -207,33 +212,54 @@ def build(as_photo=False, arm=0.0, driver="drv8825"):
         bead.data.transform(A @ Matrix.Translation((tip + 1.0, ys[n_], zs[n_])) @ Matrix.Rotation(-pi / 2, 4, "Y"))
         W[f"enc-{n_.lower()}"] = join(f"enc-{n_.lower()}", [tube(n_, path, D.LOOM_OD / 2, pvc(c), 10), joint(addr, .85, .6), bead])
 
-    # --- motor cable: plug -> over the bracket -> coil on the floor -> header ---------------------
+    # --- motor cable: four wires leave the plug, close up into a ribbon, run round the front corner
+    # and into a tied hank of the spare length on the floor in front of the board (photo) ---------------
     from parts import COIL_X
     out_x = -(D.MOTOR_W / 2 + 7.7)
-    hdr = {c: V(D.hole(a)) for a, c in D.COILS.items()}
-    ord_h = [c for _, c in D.COILS.items()]
-    body = box("dupont", (2.5, 10.2, 14.0), (hdr["blue"].x, (hdr["blue"].y + hdr["green"].y) / 2, D.BOARD_TOP + D.SPACER_H + 7.1), mat("dupont", "#161618", .45, bump=(.3, .005)), .2, 2)
-    W["coil-plug"] = body
     od = 1.25
-    for i, c in enumerate(D.MOTOR_PLUG_ORDER):
-        y0 = COIL_X[i]
+    hole = {c: V(D.hole(a)) for a, c in D.COILS.items()}
+    hx = sum(h.x for h in hole.values()) / 4
+    hy = sum(h.y for h in hole.values()) / 4
+    W["coil-plug"] = box("dupont", (2.5, 10.2, 14.0), (hx, hy, D.BOARD_TOP + D.SPACER_H + 7.1), mat("dupont", "#161618", .45, bump=(.3, .005)), .2, 2)
+    # centreline of the ribbon: (point, direction its width points to, from red to black); measured on
+    # the photo down to where it slips under the bracket's arm. Red is on the outside of the turn.
+    dn = V((0, 0, -1))
+    rib = [(V((-36.7, -22.3, 45.4)), V((.93, .25, -.25))), (V((-35.2, -28.0, 44.7)), V((.88, .42, -.2))), (V((-33.6, -33.0, 43.6)), V((.75, .65, -.2))), (V((-30.2, -36.6, 42.2)), V((.1, .98, -.2))),
+           (V((-27.2, -35.0, 41.2)), V((-.85, .5, -.2))), (V((-29.4, -31.4, 40.6)), V((-.88, -.45, -.1))), (V((-33.2, -25.7, 39.8)), V((-.92, -.35, -.15))), (V((-35.6, -20.6, 38.9)), V((-.9, -.1, -.45))), (V((-35.0, -15.6, 37.4)), V((-.5, .2, -.85))), (V((-30.0, -13.3, 36.0)), dn)]
+    cx, cy, turns, n_ = -5.5, -26.4, 8, 34
+    a0 = .70 * pi
+    for j in range(1, int((turns - .20) * n_) + 1):  # laid up from the top down, wider at the ends than under the tie
+        f = j / n_
+        a = a0 - 2 * pi * f
+        layer = min(3, int(f / 2) + max(0, min(1, (f % 2 - 1.75) / .25)))
+        nest = 1 - .20 * (f % 2)
+        c_, s_ = math.cos(a), math.sin(a)
+        x = cx + (28.6 - 2.4 * (f % 2)) * math.copysign(abs(c_) ** .8, c_)
+        y = cy + (12.6 if x < 0 else 10.2) * nest * s_ * (.56 + .44 * abs(c_) ** 1.5)
+        lift = max(0, (-x - 8) / 26) ** 1.3 * (11.0 - 2.6 * layer)     # the end near the plug rides up beside the heat sink
+        wob = .35 * math.sin(2.3 * a + 1.7 * int(f)) + .2 * math.sin(5 * a + f)
+        rib.append((V((x, y + .5 * math.sin(1.9 * a + 2.6 * int(f)), 25.0 - 6.0 * layer + lift + wob)), dn + V((0, .22 * math.sin(1.7 * a + 2.1 * int(f)), 0))))
+    rib += [(V((10.0, -17.8, 7.3)), dn), (V((25.0, -15.6, 8.6)), dn), (V((35.4, -10.5, 13.5)), V((0, .5, -.86))), (V((36.0, -4.0, 20.0)), V((0, .85, -.5))), (V((29.5, 3.5, 27.6)), V((.3, .95, 0))), (V((hx + 5.0, hy - .5, 32.4)), V((0, 1, 0))), (V((hx + .9, hy, 32.2)), V((0, 1, 0))), (V((hx, hy, 29.6)), V((0, 1, 0)))]
+    if (hole["black"].y - hole["red"].y) < 0:       # keep red over its own pin
+        rib = rib[:-5] + [(p_, V((u_.x, -u_.y, u_.z))) for p_, u_ in rib[-5:]]
+    # the four loose wires between the plug and the ribbon, each read off the photo; green rides on top
+    # and all four clear the top of the bracket's clip on the wall (z 48.9, out to y = -15.2)
+    loose = {"red": [(-35.3, -.2, 50.0), (-38.7, -4.4, 50.1), (-40.2, -9.0, 50.3), (-40.3, -13.5, 50.2), (-39.6, -17.8, 48.4)],
+             "black": [(-35.3, -2.2, 50.9), (-37.4, -5.7, 51.0), (-38.0, -10.3, 50.6), (-37.5, -15.4, 50.0)],
+             "green": [(-34.0, -3.4, 51.6), (-37.6, -5.0, 52.2), (-39.6, -8.3, 52.2), (-39.5, -11.9, 51.6), (-38.0, -16.0, 49.6)],
+             "blue": [(-35.3, -2.9, 49.6), (-38.9, -5.4, 49.7), (-40.7, -9.0, 50.4), (-40.7, -13.2, 50.8), (-40.2, -16.4, 50.1), (-39.2, -19.0, 47.6)]}
+    for i, c in enumerate(D.RIBBON):
+        y0 = COIL_X[D.MOTOR_PLUG_ORDER.index(c)]
         z0 = D.MOTOR_Z + 4.5
-        k = i - 1.5
-        lift = [0, .1, -.2, .6][i]
-        q = [V((out_x + 2.2, y0, z0)), V((out_x - 1.6, y0, z0 - .2)), V((out_x - 4.8, y0 - 1.2, 49.6 + lift)), V((-35.4 - .6 * k, y0 * .5 - 5.0, 49.2 + lift)), V((-35.8 - .6 * k, -11.0 - .5 * k, 50.0 + .5 * lift)),
-             V((-35.2 - .7 * k, -16.8 - .3 * k, 47.4)), V((-33.0 - 1.1 * k, -20.5, 37)), V((-31.2 - 1.2 * k, -23.8, 24))]
-        # two and a half turns lying in the free front of the bay
-        cx, cy, a0 = -6.0, -26.0, pi
-        turns = 2.35
-        n_ = 26
-        for j in range(1, n_ + 1):
-            f = j / n_
-            a = a0 + 2 * pi * turns * f
-            rx, ry = 22.5 - 1.25 * i - 1.0 * f, 10.8 - 1.25 * i - .5 * f
-            q.append(V((cx + rx * math.cos(a), cy + ry * math.sin(a), 11.5 - 7.0 * (1 - f) ** 2 * 0 + 3.4 * f * turns * .55 - 6.2 + .5 * (i % 2))))
-        hx, hy = hdr[c].x, hdr[c].y
-        q += [V((20.5 + .5 * k, -13.0 - .8 * k, 17 + .3 * i)), V((19.0 + .4 * k, -4.0 + .5 * (hy - 11), 24)), V((14.6, hy - 2.5, 31.0)), V((hx + .4, hy, 31.5)), V((hx, hy, 27.0))]
-        W[f"coil-{c}"] = route(f"coil-{c}", q, od, c, .8, sides=12)
+        k = (i - 1.5) * (od + .03)
+        q = [V((out_x + 2.2, y0, z0)), V((out_x - .6, y0, z0)), *(V(p_) for p_ in loose[c])]
+        n_l = len(q) - 1
+        q = [p_ + V((0, 0, motor_lift * (1 - max(0, m - 3) / (n_l - 2)))) for m, p_ in enumerate(q)]
+        q += [p_ + u_.normalized() * k for p_, u_ in rib]
+        q += [V((hole[c].x, hole[c].y, 28.0)), V((hole[c].x, hole[c].y, 25.0))]
+        W[f"coil-{c}"] = tube(f"coil-{c}", smooth_path(q, .9), od / 2, mat(f"ribbon_{c}", RIBBON_COL[c], .32, coat=.25, coat_rough=.25, sss=.08, sss_scale=.5), 12)
+    tie = [V((cx, cy + 8.0 * math.cos(t), 16.6 + 12.2 * math.sin(t))) for t in (2 * pi * i / 40 for i in range(41))]
+    W["coil-tie"] = tube("tie", tie, .75, mat("tie", "#b08a5c", .6, sss=.1, sss_scale=.5), 10)
 
     for a, b in D.BRIDGES + (D.BRIDGES_DRV8825 if driver == "drv8825" else D.BRIDGES_TMC2209):                      # solder run along the board between joined holes
         p, q = V(D.hole(a)), V(D.hole(b))
