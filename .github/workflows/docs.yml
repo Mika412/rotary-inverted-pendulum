@@ -74,6 +74,11 @@ jobs:
       - name: The pipeline steps line up with the pages
         run: npm run test:pipeline
 
+      # Follows every wire and solder joint in the steps from the Nano's pins to
+      # the driver's, and checks that each part the steps name is in the model.
+      - name: The assembly steps match the model and the firmware
+        run: npm run test:assembly
+
       - name: Build the site
         run: npm run build
 

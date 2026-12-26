@@ -1,0 +1,536 @@
+---
+/**
+ * The 3D assembly guide, plus the same steps as plain text underneath.
+ * Everything is rendered here from `STEPS`; `assembly/guide.ts` only shows,
+ * hides and drives the 3D stage.
+ */
+import { PARTS } from '../assembly/parts.ts';
+import { CHAPTERS, DRIVERS, STEPS } from '../assembly/steps.ts';
+import { renderText } from '../assembly/text.ts';
+import type { Driver, Step, Text, WireRow } from '../assembly/types.ts';
+
+const base = import.meta.env.BASE_URL;
+
+/** One entry where both drivers read the same, else one for each. */
+function variants<T>(get: (driver: Driver) => T) {
+  const all = DRIVERS.map((d) => ({ only: d.id as Driver | undefined, name: d.name, value: get(d.id) }));
+  return JSON.stringify(all[0].value) === JSON.stringify(all[1].value)
+    ? [{ only: undefined, name: '', value: all[0].value }]
+    : all;
+}
+const html = (text: Text) =>
+  variants((d) => renderText(typeof text === 'string' ? text : text[d], base));
+
+const chips = (step: Step) =>
+  step.needs.flatMap((need) => {
+    const keys = need.split('|');
+    return keys.map((key) => ({ only: keys.length > 1 ? key : undefined, name: PARTS[key].name }));
+  });
+const written = (step: Step) =>
+  step.needs.map((need) => need.split('|').map((key) => PARTS[key].name).join(' or ')).join(', ');
+
+/** A wire's two holes, or solder runs such as "A3 to A8, E3+E4". */
+const ends = (row: WireRow) =>
+  row.runs?.map((r) => (r.length > 2 && r.every((h) => h[0] === r[0][0]) ? `${r[0]} to ${r.at(-1)}` : r.join('+'))).join(', ') ??
+  `${row.from} → ${row.to}`;
+
+const boxes = (step: Step) =>
+  [
+    { kind: 'ok', title: 'Check', text: step.check },
+    { kind: 'no', title: 'Watch out', text: step.avoid },
+  ].filter((b): b is { kind: string; title: string; text: Text } => Boolean(b.text));
+
+const chapters = CHAPTERS.map((name) => ({
+  name,
+  steps: STEPS.map((step, index) => ({ step, index })).filter((s) => s.step.chapter === name),
+})).filter((c) => c.steps.length);
+---
+
+<div class="asm not-content" data-assembly data-base={base} data-driver="drv8825" data-playing="true" data-pagefind-ignore>
+  <p class="asm__failure" data-failure hidden>The 3D view cannot run here, so follow the written steps below.</p>
+
+  <div class="asm__sheet" data-sheet>
+    <button type="button" class="asm__handle" data-handle aria-expanded="true" aria-label="Step details"><span></span></button>
+
+    <nav class="asm__bar" data-bar aria-label="Steps">
+      {chapters.map((chapter) => (
+        <div class="asm__chapter" data-chapter={chapter.name} style={`flex-grow:${chapter.steps.length}`}>
+          <span class="asm__chapter-name" aria-hidden="true">{chapter.name}</span>
+          <div class="asm__segments">
+            {chapter.steps.map(({ step, index }) => (
+              <a
+                class="asm__segment"
+                data-segment
+                data-state={index === 0 ? 'current' : 'todo'}
+                href={`#step-${step.id}`}
+                title={step.title}
+                aria-label={`Step ${index + 1}: ${step.title}`}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
+    </nav>
+
+    {STEPS.map((step, index) => (
+      <article class="asm__step" data-panel={step.id} hidden={index !== 0}>
+        <p class="asm__where">{step.chapter}, step {index + 1} of {STEPS.length}</p>
+        <h2 class="asm__title">{step.title}</h2>
+        <div class="asm__body" data-body>
+          {step.needs.length > 0 && (
+            <ul class="asm__chips" aria-label="Parts">
+              {chips(step).map((chip) => <li data-only={chip.only}>{chip.name}</li>)}
+            </ul>
+          )}
+          {html(step.does).map((v) => <p data-only={v.only} set:html={v.value} />)}
+          {step.wires && variants(step.wires).map((v) => (
+            <ul class="asm__wires" aria-label="Wiring" data-only={v.only}>
+              {v.value.map((row) => (
+                <li>
+                  <button type="button" data-pieces={row.parts.join(' ')} data-holes={row.runs?.flat().join(' ')} aria-pressed="false">
+                    <span class="asm__dot" style={`background:${row.colour}`} title={row.colour}></span>
+                    <span class="asm__net">{row.name}{!row.runs && <span class="sr-only">, {row.colour}</span>}</span>
+                    <span>{ends(row)}</span>
+                    {row.hidden && <small>under a module</small>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ))}
+          {boxes(step).map((box) => html(box.text).map((v) => (
+            <div class={`asm__box asm__box--${box.kind}`} data-only={v.only}>
+              <strong>{box.title}</strong>
+              <span set:html={v.value} />
+            </div>
+          )))}
+        </div>
+      </article>
+    ))}
+
+    <div class="asm__nav">
+      <button type="button" class="asm__prev" data-prev disabled>Back</button>
+      <button type="button" class="asm__next" data-next>Next<span data-next-long>: {STEPS[0].next}</span></button>
+      <a class="asm__next" href={`${base.replace(/\/$/, "")}/build/first-power-on/`} data-onward hidden>Go to First power-on</a>
+    </div>
+  </div>
+
+  <div class="asm__stage" data-stage>
+    <canvas data-canvas aria-label="3D view of the current step"></canvas>
+
+    <div class="asm__labels" hidden>
+      <svg data-lines aria-hidden="true"></svg>
+      <div data-tags></div>
+    </div>
+
+    <div class="asm__top" data-top>
+      <div class="asm__drivers" role="group" aria-label="Motor driver">
+        {DRIVERS.map((d) => (
+          <button type="button" data-choose={d.id} aria-pressed={String(d.id === 'drv8825')}>{d.name}</button>
+        ))}
+      </div>
+      <div class="asm__tools">
+        <button type="button" data-inside aria-pressed="false" aria-label="See inside" title="See inside">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l8-4 8 4v10l-8 4-8-4zM12 3v18"/></svg>
+        </button>
+        <button type="button" data-replay aria-label="Play again" title="Play again">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4.5h4.5M10 9v6l5-3z"/></svg>
+        </button>
+        <button type="button" data-reset aria-label="Reset view" title="Reset view">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M12 9v6M9 12h6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="asm__loading" data-loading>
+      <progress data-progress max="1" value="0" aria-label="Loading the model"></progress>
+      <span>Loading the model</span>
+    </div>
+
+    <div role="status">
+      <div class="asm__card" data-card hidden>
+        <strong data-card-name></strong>
+        <span data-card-spec></span>
+      </div>
+    </div>
+  </div>
+
+  <p class="sr-only" aria-live="polite" data-live></p>
+</div>
+<noscript><style>[data-assembly] { display: none !important; }</style></noscript>
+
+<div class="asm-text">
+  <h2 id="all-steps">All steps on one page</h2>
+  {STEPS.map((step) => (
+    <section>
+      <h3 id={`text-${step.id}`}>{step.title}</h3>
+      {step.needs.length > 0 && <p><strong>Needs:</strong> {written(step)}</p>}
+      {html(step.does).map((v) => (
+        <p>{v.only && <strong>{v.name}: </strong>}<span set:html={v.value} /></p>
+      ))}
+      {step.wires && variants(step.wires).map((v) => (
+        <Fragment>
+          <p><strong>{v.only ? `${v.name} wiring:` : 'Wiring:'}</strong></p>
+          <ul>
+            {v.value.map((row) => (
+              <li>{row.runs ? `${row.name}: ` : `${row.name}, ${row.colour}: `}{ends(row)}{row.hidden && ' (under a module)'}</li>
+            ))}
+          </ul>
+        </Fragment>
+      ))}
+      {boxes(step).map((box) => html(box.text).map((v) => (
+        <p><strong>{box.title}{v.only && `, ${v.name}`}:</strong> <span set:html={v.value} /></p>
+      )))}
+    </section>
+  ))}
+</div>
+
+<script>
+  import { mountGuide } from '../assembly/guide.ts';
+
+  const mount = () => document.querySelectorAll<HTMLElement>('[data-assembly]').forEach(mountGuide);
+  mount();
+  document.addEventListener('astro:page-load', mount);
+</script>
+
+<style>
+  .asm {
+    --asm-shadow: 0 1px 2px #0f1c2a1f, 0 6px 18px #0f1c2a1a;
+    position: relative;
+    display: grid;
+    grid-template-columns: 416px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    height: calc(100svh - var(--sl-nav-height));
+    min-height: 560px;
+    font-size: 1rem;
+    line-height: 1.5;
+    color: var(--sl-color-white);
+  }
+  .asm [hidden] { display: none !important; }
+  .asm[data-driver='drv8825'] [data-only='tmc2209'],
+  .asm[data-driver='tmc2209'] [data-only='drv8825'] { display: none !important; }
+  .asm ul { list-style: none; margin: 0; padding: 0; }
+  .asm p, .asm h2 { margin: 0; }
+  .asm button {
+    font: inherit;
+    border: 0;
+    cursor: pointer;
+    color: inherit;
+    background: transparent;
+  }
+  .asm button:disabled { opacity: 0.45; cursor: default; }
+  .asm button:focus-visible, .asm a:focus-visible {
+    outline: 2px solid var(--sl-color-text-accent);
+    outline-offset: 2px;
+  }
+
+  .asm__failure { grid-column: 1 / -1; align-self: start; padding: 1.5rem; }
+  .asm[data-failed] { display: block; height: auto; min-height: 0; }
+  .asm[data-failed] > :not(.asm__failure) { display: none; }
+
+  .asm__sheet {
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-height: 0;
+    padding: 1.75rem 1.75rem 1.5rem;
+    border-inline-end: 1px solid var(--sl-color-hairline-shade);
+    background: var(--sl-color-bg);
+  }
+  .asm__handle { display: none; }
+  .asm__step { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+  .asm__where { color: var(--sl-color-text-accent); font-weight: 600; font-size: 0.9375rem; }
+  .asm__title {
+    font-size: 1.75rem;
+    line-height: 1.18;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+    color: var(--sl-color-white);
+  }
+  .asm__body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 4px;
+    margin: 0 -4px;
+  }
+  .asm__body > * { flex-shrink: 0; }
+  .asm__chips { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .asm__chips li {
+    background: var(--sl-color-gray-6);
+    border-radius: 8px;
+    padding: 0.3rem 0.65rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .asm__wires button {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0 0.6rem;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.25rem 0.5rem;
+    border-radius: 8px;
+    text-align: start;
+    font-size: 0.9375rem;
+  }
+  .asm__wires button:hover { background: var(--sl-color-gray-6); }
+  .asm__wires button[aria-pressed='true'] { background: var(--sl-color-accent-low); }
+  .asm__dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1px solid #fff;
+    box-shadow: 0 0 0 1.5px #555;
+  }
+  .asm__net { font-weight: 600; min-width: 3.5rem; }
+  .asm__wires small { font-size: 0.8125rem; color: var(--sl-color-gray-2); margin-inline-start: auto; }
+  .asm__box { border-radius: 12px; padding: 0.8rem 0.95rem; font-size: 0.9375rem; line-height: 1.45; }
+  .asm__box strong { display: block; }
+  .asm__box--ok { background: var(--sl-color-green-low); }
+  .asm__box--no { background: var(--sl-color-orange-low); }
+
+  .asm__nav { display: flex; gap: 0.625rem; }
+  .asm .asm__prev, .asm .asm__next { min-height: 48px; padding: 0.6rem 1.1rem; border-radius: 11px; font-weight: 600; line-height: 1.25; }
+  .asm .asm__prev { background: var(--sl-color-gray-6); }
+  .asm .asm__next { flex: 1; background: var(--sl-color-text-accent); color: var(--sl-color-black); text-decoration: none; }
+  .asm a.asm__next { display: grid; place-items: center; }
+
+  .asm__stage {
+    grid-column: 2;
+    grid-row: 1;
+    position: relative;
+    overflow: hidden;
+    min-width: 0;
+    min-height: 0;
+    background: radial-gradient(
+      120% 90% at 50% 38%,
+      var(--sl-color-bg) 0,
+      color-mix(in srgb, var(--sl-color-white) 9%, var(--sl-color-bg)) 100%
+    );
+  }
+  .asm canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+
+  .asm__labels, .asm__labels svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+  .asm__top {
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+  .asm__drivers, .asm__tools button {
+    background: var(--sl-color-bg);
+    border-radius: 10px;
+    box-shadow: var(--asm-shadow);
+  }
+  .asm__drivers { display: flex; padding: 3px; }
+  .asm__drivers button {
+    min-height: 40px;
+    padding: 0 0.8rem;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--sl-color-gray-2);
+  }
+  .asm .asm__drivers button[aria-pressed='true'],
+  .asm .asm__tools button[aria-pressed='true'] { background: var(--sl-color-text-accent); color: var(--sl-color-black); }
+  .asm__tools { display: flex; gap: 0.5rem; }
+  .asm__tools button { width: 46px; height: 46px; display: grid; place-items: center; padding: 0; }
+  .asm__tools svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .asm__loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    color: var(--sl-color-gray-2);
+    pointer-events: none;
+  }
+  .asm__loading progress { width: 12rem; height: 4px; accent-color: var(--sl-color-text-accent); }
+
+  .asm__card {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    width: max-content;
+    max-width: min(17rem, calc(100% - 16px));
+    padding: 0.7rem 0.9rem;
+    border-radius: 10px;
+    background: var(--sl-color-bg);
+    border: 1px solid var(--sl-color-hairline);
+    box-shadow: var(--asm-shadow);
+    font-size: 0.875rem;
+    z-index: 1;
+  }
+  .asm__card strong { font-size: 1rem; }
+
+  /* Desktop: the bar lies over the foot of the stage. */
+  .asm__bar {
+    position: absolute;
+    left: calc(416px + 1.5rem);
+    right: 1.5rem;
+    bottom: 1.25rem;
+    z-index: 1;
+    display: flex;
+    gap: 6px;
+    padding: 0.6rem 1.1rem 0.25rem;
+    border-radius: 14px;
+    background: var(--sl-color-bg);
+    box-shadow: var(--asm-shadow);
+    container-type: inline-size;
+  }
+  .asm__chapter { flex-basis: 0; min-width: max-content; }
+  .asm__chapter-name {
+    display: block;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--sl-color-gray-2);
+  }
+  .asm__chapter[data-active] .asm__chapter-name { color: var(--sl-color-text-accent); font-weight: 600; }
+  .asm__segments { display: flex; gap: 3px; }
+  .asm__segment { flex: 1; display: flex; align-items: center; height: 26px; }
+  .asm__segment::before {
+    content: '';
+    width: 100%;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--sl-color-gray-5);
+  }
+  .asm__segment:hover::before { height: 9px; }
+  .asm__segment[data-state='done']::before { background: var(--sl-color-text-accent); }
+  .asm__segment[data-state='current']::before {
+    background: linear-gradient(90deg, var(--sl-color-text-accent) 50%, var(--sl-color-gray-4) 50%);
+  }
+  @container (max-width: 700px) {
+    .asm__chapter { min-width: 0; }
+    .asm__chapter:not([data-active]) .asm__chapter-name { visibility: hidden; }
+    .asm__chapter[data-active] .asm__chapter-name { overflow: visible; }
+  }
+
+  @media (max-width: 899px) {
+    .asm {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) minmax(0, 56%);
+      min-height: 480px;
+    }
+    .asm[data-folded] { grid-template-rows: minmax(0, 1fr) auto; }
+    .asm__stage { grid-column: 1; grid-row: 1; }
+    .asm__sheet {
+      grid-row: 2;
+      position: relative;
+      z-index: 2;
+      gap: 0.5rem;
+      margin-top: -20px;
+      padding: 0 max(1.1rem, env(safe-area-inset-right)) calc(0.75rem + env(safe-area-inset-bottom))
+        max(1.1rem, env(safe-area-inset-left));
+      border: 0;
+      border-radius: 20px 20px 0 0;
+      box-shadow: 0 -4px 24px #0f1c2a2e;
+    }
+    .asm .asm__handle { display: grid; place-items: center; flex-shrink: 0; height: 44px; margin-bottom: -0.9rem; }
+    .asm__handle span { width: 40px; height: 5px; border-radius: 3px; background: var(--sl-color-gray-4); }
+    .asm__bar {
+      position: static;
+      flex-shrink: 0;
+      gap: 2px;
+      padding: 0;
+      background: none;
+      box-shadow: none;
+    }
+    .asm__chapter-name { display: none; }
+    .asm__segments { gap: 2px; }
+    .asm__segment { height: 44px; margin-block: -10px; }
+    .asm__segment:hover::before { height: 5px; }
+    .asm__where { font-size: 0.875rem; }
+    .asm__title { font-size: 1.375rem; }
+    .asm__step { gap: 0.4rem; }
+    .asm__body { gap: 0.7rem; }
+    .asm[data-folded] .asm__step { flex: none; }
+    .asm[data-folded] .asm__body { display: none; }
+    .asm__nav { flex-shrink: 0; }
+    .asm [data-next-long] { display: none; }
+    .asm__top { top: 0.6rem; left: 0.6rem; right: 0.6rem; justify-content: space-between; gap: 0.4rem; }
+    .asm__drivers button { padding: 0 0.6rem; min-height: 44px; }
+    .asm__drivers { padding: 0; }
+    .asm__tools { gap: 0.35rem; }
+    .asm__tools button { width: 44px; height: 44px; }
+  }
+
+  .asm-text { max-width: 47rem; margin-inline: auto; padding: 2.5rem var(--sl-content-pad-x); }
+</style>
+
+<style is:global>
+  /* Built by guide.ts or set:html, so out of reach of the scoped rules. */
+  .asm a:not(.asm__segment, .asm__next) { color: var(--sl-color-text-accent); }
+  .asm code { font-size: 0.875em; background: var(--sl-color-gray-6); border-radius: 4px; padding: 0.1em 0.3em; }
+  .asm-tag {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: max-content;
+    max-width: 15rem;
+    padding: 0.35rem 0.7rem;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 8px;
+    background: var(--sl-color-bg);
+    box-shadow: 0 1px 2px #0f1c2a1f, 0 6px 18px #0f1c2a1a;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  @media (max-width: 899px) {
+    .asm-tag { max-width: 11rem; font-size: 0.8125rem; }
+  }
+  .asm[data-card-open] :is(.asm-tag, line, circle) { visibility: hidden; }
+  .asm line { stroke: var(--sl-color-gray-2); stroke-width: 1.5; }
+  .asm circle[data-mark] { fill: #ff7a1a; stroke: #fff; }
+  .asm circle { fill: #fff; stroke: #33414f; stroke-width: 1.5; }
+
+  /* This page only: the guide runs edge to edge under the header. The page
+     title stays for screen readers and search. */
+  main:has([data-assembly]) { padding-top: 0; }
+  /* The site menu stays behind its button on phones; from tablets up the steps take its place. */
+  @media (min-width: 50rem) {
+    :root:has([data-assembly]) { --sl-content-inline-start: 0rem; }
+    :root:has([data-assembly]) .sidebar { display: none; }
+  }
+  main:has([data-assembly]) > .content-panel:first-of-type {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  main:has([data-assembly]) > .content-panel + .content-panel { padding: 0; border: 0; }
+  main:has([data-assembly]) > .content-panel > .sl-container { max-width: none; margin: 0; }
+  main:has([data-assembly]) footer {
+    max-width: 47rem;
+    margin-inline: auto;
+    padding: 0 var(--sl-content-pad-x) 2rem;
+  }
+</style>
