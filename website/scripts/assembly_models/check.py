@@ -180,7 +180,7 @@ def clash(limit=.06):
     from scipy.spatial import cKDTree
     for driver in ("drv8825", "tmc2209"):
         lib.reset()
-        paths, runs = wires.routes(driver=driver)
+        paths, runs = wires.routes()
         W = {}
         for n, (p, r) in paths.items():                  # points every 0.25 mm
             p = np.array([tuple(q) for q in p])

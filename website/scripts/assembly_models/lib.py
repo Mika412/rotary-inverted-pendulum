@@ -35,6 +35,8 @@ def srgb(h: str) -> tuple[float, float, float, float]:
 
 # --- materials ---------------------------------------------------------------
 _MATS: dict[str, bpy.types.Material] = {}
+SPECS: dict[str, dict] = {}                     # what each material is, in plain numbers: export.py writes it for the website
+TUBE_TOL = None                                 # set by export.py: how far a swept wire may stray when points are dropped, mm
 
 
 def mat(name: str, colour: str = "#888888", rough: float = 0.5, metal: float = 0.0, *, coat: float = 0.0,
@@ -45,6 +47,7 @@ def mat(name: str, colour: str = "#888888", rough: float = 0.5, metal: float = 0
     """A cached Principled material. bump = (feature size mm, height mm)."""
     if name in _MATS:
         return _MATS[name]
+    SPECS[name] = {k: v for k, v in dict(colour=colour, rough=rough, metal=metal, coat=coat, coatRough=coat_rough, trans=trans, ior=ior, sss=sss, aniso=aniso, radial=radial, bump=bump).items() if v or k in ("colour", "rough", "metal")}
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -96,6 +99,7 @@ def tex_mat(name: str, stem: str, *, rough: float = 0.4, coat: float = 0.0, bump
     """Principled driven by art.py's maps: <stem>_col.png, _orm.png (G rough, B metal), _h.png."""
     if name in _MATS:
         return _MATS[name]
+    SPECS[name] = {"tex": stem, "coat": coat, "coatRough": .12, "relief": bump if (TEX / f"{stem}_h.png").exists() else 0}
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -334,8 +338,25 @@ def frames(path):
     return out
 
 
+def thin(path, tol, longest=6.0):
+    """Drop points a straight piece can stand in for."""
+    out, i = [path[0]], 0
+    while i < len(path) - 1:
+        j = i + 1
+        while j + 1 < len(path) and (path[j + 1] - path[i]).length < longest:
+            a, d = path[i], path[j + 1] - path[i]
+            u = d.normalized()
+            if max(((p - a) - u * (p - a).dot(u)).length for p in path[i + 1:j + 1]) > tol:
+                break
+            j += 1
+        out.append(path[j]); i = j
+    return out
+
+
 def tube(name, path, r, material=None, sides: int = 14, caps=True):
     """Sweep a circle. r is a radius or a function of (arc fraction). UV.x is arc length 0..1."""
+    if TUBE_TOL and not callable(r):
+        path = thin(path, TUBE_TOL)
     fr = frames(path)
     L = [0.0]
     for a, b in zip(path, path[1:]):

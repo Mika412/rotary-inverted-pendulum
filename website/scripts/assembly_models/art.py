@@ -136,6 +136,15 @@ def protoboard():
     for x, y in ((1.47, 1.35), (58.53, 1.35), (1.47, 38.65), (58.53, 38.65)):
         a.disc(x, y, 1.02, colour="#0b2f5c", height=60)
     a.save()
+    b = Art("protoboard_back", 60, 40, 36, base="#164f8e", rough=0.30)      # double-sided: the same pads, no lettering
+    for c in range(14):
+        for r in range(1, 21):
+            b.pad(X(r), Y(c), 0.92)
+            b.disc(X(r), Y(c), 0.60, colour="#9a8f78", rough=0.3, metal=1.0, height=120)
+    for i in range(12):
+        for x in (1.62, 58.38):
+            b.pad(x, 20 + (i - 5.5) * 2.70, 0, shape="slot", w=2.95, h=1.95)
+    b.save()
 
 
 NANO_TRACES = [

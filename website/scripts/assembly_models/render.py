@@ -1,6 +1,6 @@
 """Cycles stills. Shots are named in shots.py-style dicts below; run several at once.
 
-    uv run --no-project --python 3.13 --with bpy==5.3.1 --with numpy python render.py bay [--px 1200] [--spp 96]
+    uv run --no-project --python 3.13 --with bpy==5.3.1 --with numpy --with scipy python render.py bay [--px 1200] [--spp 96]
 """
 from __future__ import annotations
 
@@ -204,28 +204,6 @@ def main():
             bpy.data.objects["sweep"].rotation_euler = (0, 0, math.radians(120))
             camera((-190, 165, 205), (0, 14, 84), 92)
             render(S, n.px, 1.25, n.spp)
-    elif S in ("step-motor", "step-driver"):
-        parts.DETAIL = .5
-        P = parts.build() | wires.build(motor_lift=66 if S == "step-motor" else 0)
-        k = 1e5
-        world(.62, "#ffffff", "#98a2ad")
-        area("key", (-230, -190, 340), (0, 0, 60), 150, 12 * k, (1, .97, .93))
-        area("strip", (300, 60, 230), (0, 0, 50), 70, 8 * k, (.95, .975, 1), sy=260)
-        g = plate("catcher", rrect(900, 900), [], -1, 0 if S == "step-motor" else D.BOARD_Z - 3.2, mat("catch", "#ffffff", .8))
-        g.is_shadow_catcher = True
-        def lift(dz, *ids):
-            for i in ids:
-                P[i].matrix_world = Matrix.Translation((0, 0, dz)) @ P[i].matrix_world
-        if S == "step-motor":
-            hide(P, "lid", "arm", "pendulum", "as5600", "encoder-*", "bearing", "magnet", "coin", "enc-*", "foot*")
-            lift(66, "bracket", "motor", "motor-shaft", "motor-plug", "motor-heatsink")
-            camera((-215, -318, 372), (0, 0, 70), 72)
-            render(S, n.px, 1.15, n.spp, transparent=True)
-        else:
-            hide(P, "base", *UPPER, "motor*", "jack*", "switch", "nano", "power*", "spade*", "sleeve*", "shrink*", "gnd-board", "gnd-loop*", "foot*")
-            lift(17, "driver")
-            camera((112, -84, 118), (-4, 12, 20), 60)
-            render(S, n.px, 1.0, n.spp, transparent=True)
     elif S == "hero-back":
         P = parts.build(arm=.0, swing=pi) | wires.build()
         lit_world(.62); studio((0, 0, 60), 1.25); backdrop(colour="#dfe3e7")

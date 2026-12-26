@@ -45,9 +45,10 @@ def printed(name, colour, *, absorb=None, rim=None, up=None, layer=.2, raster=.4
     The beads are what make a real print read as a print: each layer has its own
     gloss, so a highlight breaks into fine horizontal lines and smears vertically.
     """
-    from lib import _MATS
+    from lib import _MATS, SPECS
     if name in _MATS:
         return _MATS[name]
+    SPECS[name] = dict(colour=colour, rough=rough, metal=0, trans=trans, sss=sss, printed=dict(layer=layer, raster=raster, up=up or "z", rim=rim or 0), absorb=absorb)
     m = bpy.data.materials.new(name)
     m.use_nodes = True
     nt = m.node_tree
@@ -218,7 +219,7 @@ def protoboard(holes=True):
                 hs.append(circle((9.5 - r) * D.PITCH, (6.5 - c) * D.PITCH, .5, 12))
     hs += [circle(sx * 28.53, sy * 18.65, 1.0, 20) for sx in (-1, 1) for sy in (-1, 1)]
     return plate("protoboard", rrect(w, d, .6), hs, 0, t, tex_mat("proto_top", "protoboard", rough=.3, coat=.35),
-                 mat("proto_edge", "#8f8a63", .6), uv=(-w / 2, -d / 2, w, d), bottom=mat("proto_bottom", "#124f97", .35, coat=.3))
+                 mat("proto_edge", "#8f8a63", .6), uv=(-w / 2, -d / 2, w, d), bottom=tex_mat("proto_bottom", "protoboard_back", coat=.3))
 
 
 # --- Nano ---------------------------------------------------------------------------------
@@ -233,10 +234,13 @@ def usb_c():
     pads = [box("p", (.26, .05, 3.6), (-2.75 + i * .5, s * .37, .3), gold()) for i in range(12) for s in (-1, 1)]
     o = join("usb_c", [shell, back, tongue, *pads])
     bake(o, T((0, 0, h / 2)) @ Matrix(((0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1))))
-    # spring dimples and the two latch windows seen in the photos
-    ex = [cyl("dimple", .34, .06, (-1.1, s * 2.3, h + .005), mat("usb_dark", "#6d7073", .4, 1.0), seg=16) for s in (-1, 1)]
-    ex += [box("window", (.9, 1.0, .03), (1.6, s * 2.35, h + .005), mat("usb_dark", "#6d7073", .4, 1.0), 0) for s in (-1, 1)]
-    ex += [box("resin", (1.0, 7.6, 2.0), (l / 2 + .3, 0, 1.0), mat("usb_resin", "#1b1b1d", .5), .1, 1)]
+    # photo 10: two small dimples, and two notches in the rear edge with a tab folded down in each
+    ex = [lathe("dimple", [(0, -.05), (.14, -.04), (.24, .012), (.34, .012), (.38, -.01)], sh, 24) for s in (-1, 1)]
+    for s, o_ in zip((-1, 1), ex):
+        bake(o_, T((l / 2 - 1.25, s * 1.95, h)))
+    ex += [box("notch", (.95, 1.5, .03), (l / 2 - .46, s * 2.05, h + .004), mat("usb_notch", "#0e0e0f", .6), 0) for s in (-1, 1)]
+    ex += [bake(box("fold", (.95, .55, .06), (0, 0, 0), sh, .02, 1), T((l / 2 - .42, s * 2.05 - .42, h + .02)) @ R(-22 * 1) @ R(18, "X")) for s in (-1, 1)]
+    ex += [box("resin", (1.5, 8.3, 2.2), (l / 2 + .55, 0, 1.12), mat("usb_resin", "#1b1b1d", .5), .1, 1)]
     ex += [box("leg", (.28, .3, .12), (l / 2 + 1.35, (i - 5.5) * .59, .06), tin()) for i in range(12)]
     ex += [box("leg", (.95, .3, .10), (l / 2 + .95, (i - 5.5) * .59, .35), tin(), .03, 1) for i in range(12)]
     ex += [box("tab", (1.15, 1.2, .16), (x, s * 5.05, .08), tin(), .06, 1) for x in (.15, 4.1) for s in (-1, 1)]
@@ -391,6 +395,9 @@ def tmc2209():
     r = [box("ic", (5, 5, .85), (0, 0, .43), mat("epoxy", "#242527", .55, bump=(.1, .004)), .05, 1)]
     r += [bake(box("l", (.3, .22, .2), (2.5, (i - 3) * .5, .1), tin()), R(90 * s)) for i in range(7) for s in range(4)]
     o.append(bake(join("qfn", r), T((*A(8.1, 7.6), t))))
+    # bom.md: the V2.0 board comes with a heat sink. Same size as the DRV8825's, short of the pin labels.
+    o.append(box("tape", (8.0, 7.6, .25), (*A(8.1, 7.6), t + .98), mat("tape", "#d8dadb", .6), 0))
+    o.append(bake(finned(8.6, 8.0, 5.0, 1.1, 5, .5, .85), T((*A(8.1, 7.6), t + 1.10))))
     o.append(bake(trimpot(), T((*A(17.0, 5.6), t))))
     for y in (8.6, 10.5):
         o.append(chip_part("r", *A(16.6, y), t, 3.1, 1.5, .6, mat("res_body_blk", "#17181a", .4), 0, .5))
@@ -426,12 +433,11 @@ def electrolytic():
         for li, (u, v) in zip(p.loop_indices, us):
             uv.data[li].uv = (u + 1 if wrap and u < .5 else u, v)
     top = lathe("top", [(0, h - .12), (r - .6, h - .12), (r - .52, h)], alu(), 40)
-    cross = [bake(box("x", (r * 1.35, .14, .03), (0, 0, h - .11), mat("score", "#8a8d90", .4, 1.0)), R(a)) for a in (0, 90)]
     leads = [pin(0, s * D.PITCH, -3.4, 0, .45, tin()) for s in (-1, 1)]
     legs = [tube("lead", smooth_path([(0, s * 1.0, .3), (0, s * 1.4, -.3), (0, s * D.PITCH, -.9), (0, s * D.PITCH, -3.0)], .3), .25, tin(), 8) for s in (-1, 1)]
     for l in leads:
         bpy.data.objects.remove(l, do_unlink=True)
-    return join("cap_electrolytic", [can, top, *cross, *legs])
+    return join("cap_electrolytic", [can, top, *legs])
 
 
 def ceramic_cap():

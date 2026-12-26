@@ -1,0 +1,1324 @@
+{
+ "materials": {
+  "pla_blue": {
+   "colour": "#a8d0f3",
+   "rough": 0.2,
+   "metal": 0,
+   "trans": 0.7,
+   "sss": 0.3,
+   "printed": {
+    "layer": 0.2,
+    "raster": 0.45,
+    "up": "z",
+    "rim": 69.5
+   },
+   "absorb": [
+    "#3f88e6",
+    0.052
+   ]
+  },
+  "pla_neon": {
+   "colour": "#d2e600",
+   "rough": 0.38,
+   "metal": 0,
+   "trans": 0.0,
+   "sss": 0.4,
+   "printed": {
+    "layer": 0.2,
+    "raster": 0.45,
+    "up": "z",
+    "rim": 0
+   },
+   "absorb": null
+  },
+  "pla_blue_arm": {
+   "colour": "#9accf5",
+   "rough": 0.2,
+   "metal": 0,
+   "trans": 0.52,
+   "sss": 0.3,
+   "printed": {
+    "layer": 0.2,
+    "raster": 0.45,
+    "up": "z",
+    "rim": 0
+   },
+   "absorb": [
+    "#5c9bee",
+    0.026
+   ]
+  },
+  "pla_neon_flat": {
+   "colour": "#d2e600",
+   "rough": 0.38,
+   "metal": 0,
+   "trans": 0.0,
+   "sss": 0.4,
+   "printed": {
+    "layer": 0.2,
+    "raster": 0.45,
+    "up": "y",
+    "rim": 0
+   },
+   "absorb": null
+  },
+  "proto_top": {
+   "tex": "protoboard",
+   "coat": 0.35,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "proto_edge": {
+   "colour": "#8f8a63",
+   "rough": 0.6,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "proto_bottom": {
+   "tex": "protoboard_back",
+   "coat": 0.3,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "nano_top": {
+   "tex": "nano",
+   "coat": 0.4,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "nano_edge": {
+   "colour": "#7f8a68",
+   "rough": 0.6,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "nano_bottom": {
+   "colour": "#154f82",
+   "rough": 0.35,
+   "metal": 0.0,
+   "coat": 0.3,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "usb_shell": {
+   "colour": "#c3c6c9",
+   "rough": 0.26,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "usb_resin": {
+   "colour": "#1b1b1d",
+   "rough": 0.5,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "usb_tongue": {
+   "colour": "#161618",
+   "rough": 0.45,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "gold": {
+   "colour": "#d9b364",
+   "rough": 0.28,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "usb_notch": {
+   "colour": "#0e0e0f",
+   "rough": 0.6,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "tin": {
+   "colour": "#c9ccce",
+   "rough": 0.27,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "epoxy": {
+   "colour": "#242527",
+   "rough": 0.55,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.1,
+    0.004
+   ]
+  },
+  "mcu": {
+   "tex": "mcu",
+   "coat": 0.0,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "epoxy_dot": {
+   "colour": "#17181a",
+   "rough": 0.35,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "solder": {
+   "colour": "#d0d3d5",
+   "rough": 0.34,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.45,
+    0.05
+   ]
+  },
+  "xtal": {
+   "colour": "#8a7f70",
+   "rough": 0.4,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "xtal_lid": {
+   "colour": "#4b4640",
+   "rough": 0.4,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "btn_frame": {
+   "colour": "#c9ccce",
+   "rough": 0.33,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "btn_cap": {
+   "colour": "#cfc7a4",
+   "rough": 0.5,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "led_body": {
+   "colour": "#e9e7dc",
+   "rough": 0.35,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "sss": 0.4
+  },
+  "res_body": {
+   "colour": "#e8e6e0",
+   "rough": 0.5,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "res102": {
+   "tex": "res102",
+   "coat": 0.0,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "led_lens": {
+   "colour": "#f5f3e6",
+   "rough": 0.15,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "sss": 0.5
+  },
+  "header_black": {
+   "colour": "#121214",
+   "rough": 0.4,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.2,
+    0.004
+   ]
+  },
+  "void": {
+   "colour": "#040404",
+   "rough": 0.9,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "drv_top": {
+   "tex": "drv8825",
+   "coat": 0.4,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "drv_edge": {
+   "colour": "#b9b08e",
+   "rough": 0.6,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "drv_bottom": {
+   "tex": "drv8825_back",
+   "coat": 0.3,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "tape": {
+   "colour": "#d8dadb",
+   "rough": 0.6,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "sink_alu": {
+   "colour": "#d5d9dc",
+   "rough": 0.46,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.35,
+    0.006
+   ]
+  },
+  "tp_white": {
+   "colour": "#e9e6df",
+   "rough": 0.5,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "tp_metal": {
+   "colour": "#c4c2bd",
+   "rough": 0.25,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "tp_red": {
+   "colour": "#6d1f1c",
+   "rough": 0.4,
+   "metal": 0.3,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "resR100": {
+   "tex": "resR100",
+   "coat": 0.0,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "ceramic_cap": {
+   "colour": "#a98b5f",
+   "rough": 0.45,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "cap_orange": {
+   "colour": "#c98a45",
+   "rough": 0.42,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "res152": {
+   "tex": "res152",
+   "coat": 0.0,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "res103": {
+   "tex": "res103",
+   "coat": 0.0,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "cap_sleeve": {
+   "tex": "capsleeve",
+   "coat": 0.5,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "alu": {
+   "colour": "#dfe2e5",
+   "rough": 0.3,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "cap_yellow": {
+   "colour": "#dd9a1c",
+   "rough": 0.28,
+   "metal": 0.0,
+   "coat": 0.6,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "motor_paint": {
+   "colour": "#131315",
+   "rough": 0.4,
+   "metal": 0.0,
+   "coat": 0.12,
+   "coatRough": 0.3,
+   "ior": 1.5,
+   "bump": [
+    0.45,
+    0.012
+   ]
+  },
+  "motor_face": {
+   "colour": "#e6e2da",
+   "rough": 0.24,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "aniso": 0.75,
+   "radial": true
+  },
+  "lamination": {
+   "colour": "#b9b7b1",
+   "rough": 0.34,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "lam_dark": {
+   "colour": "#1c1c1d",
+   "rough": 0.6,
+   "metal": 0.3,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "motor_engraving": {
+   "tex": "motor",
+   "coat": 0.0,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "steel": {
+   "colour": "#b4b6b8",
+   "rough": 0.24,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "screw_recess": {
+   "colour": "#8f8c84",
+   "rough": 0.42,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "bearing_grey": {
+   "colour": "#8d8781",
+   "rough": 0.36,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "aniso": 0.4,
+   "radial": true
+  },
+  "bore_steel": {
+   "colour": "#c3c2bd",
+   "rough": 0.25,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "thread": {
+   "colour": "#8a857b",
+   "rough": 0.34,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "pilot": {
+   "colour": "#d9d8d5",
+   "rough": 0.2,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "aniso": 0.5,
+   "radial": true
+  },
+  "motor_label": {
+   "colour": "#1b1b1c",
+   "rough": 0.52,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.22,
+    0.012
+   ]
+  },
+  "shaft": {
+   "colour": "#cbc7bf",
+   "rough": 0.19,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "aniso": 0.55
+  },
+  "nylon": {
+   "colour": "#eceae3",
+   "rough": 0.4,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "sss": 0.5
+  },
+  "socket_pcb": {
+   "colour": "#7f8f3a",
+   "rough": 0.5,
+   "metal": 0.0,
+   "coat": 0.2,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "nylon_gap": {
+   "colour": "#8a887f",
+   "rough": 0.7,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "anodised": {
+   "colour": "#17181a",
+   "rough": 0.36,
+   "metal": 0.75,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.5,
+    0.004
+   ]
+  },
+  "thermal_pad": {
+   "colour": "#c9ced2",
+   "rough": 0.7,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "jack_plastic": {
+   "colour": "#131315",
+   "rough": 0.33,
+   "metal": 0.0,
+   "coat": 0.2,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "jack_ring": {
+   "colour": "#d8b98c",
+   "rough": 0.2,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "jack_pin": {
+   "colour": "#c9c7c0",
+   "rough": 0.25,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "nut": {
+   "colour": "#b9bbbd",
+   "rough": 0.25,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "switch_gloss": {
+   "colour": "#161617",
+   "rough": 0.52,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.22,
+    0.005
+   ]
+  },
+  "switch_satin": {
+   "colour": "#17171a",
+   "rough": 0.42,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.2,
+    0.004
+   ]
+  },
+  "switch_ink": {
+   "colour": "#b9bbbb",
+   "rough": 0.6,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "enc_top": {
+   "tex": "as5600",
+   "coat": 0.4,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "enc_edge": {
+   "colour": "#8d6f4c",
+   "rough": 0.7,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.3,
+    0.02
+   ]
+  },
+  "enc_bottom": {
+   "tex": "as5600_back",
+   "coat": 0.3,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "sensorchip": {
+   "tex": "sensorchip",
+   "coat": 0.0,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "res_body_blk": {
+   "colour": "#17181a",
+   "rough": 0.4,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "header_yellow": {
+   "colour": "#e2b51d",
+   "rough": 0.42,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "shield": {
+   "colour": "#a9acae",
+   "rough": 0.3,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "aniso": 0.3
+  },
+  "magnet": {
+   "colour": "#c6c8ca",
+   "rough": 0.16,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "copper": {
+   "colour": "#b06a40",
+   "rough": 0.3,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "coin_face": {
+   "tex": "coin",
+   "coat": 0.0,
+   "coatRough": 0.12,
+   "relief": 0.35
+  },
+  "rubber": {
+   "colour": "#1b1b1d",
+   "rough": 0.75,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.3,
+    0.01
+   ]
+  },
+  "tmc_top": {
+   "tex": "tmc2209",
+   "coat": 0.4,
+   "coatRough": 0.12,
+   "relief": 0.03
+  },
+  "tmc_edge": {
+   "colour": "#8c8a72",
+   "rough": 0.6,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "tmc_bottom": {
+   "colour": "#141518",
+   "rough": 0.4,
+   "metal": 0.0,
+   "coat": 0.3,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "spade_tin": {
+   "colour": "#d2cfc6",
+   "rough": 0.22,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "sleeve_clear": {
+   "colour": "#f3f7f9",
+   "rough": 0.2,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "trans": 0.93,
+   "ior": 1.22
+  },
+  "copper_wire": {
+   "colour": "#c07a4e",
+   "rough": 0.4,
+   "metal": 1.0,
+   "coatRough": 0.1,
+   "ior": 1.5
+  },
+  "pvc_black_p": {
+   "colour": "#151516",
+   "rough": 0.36,
+   "metal": 0.0,
+   "coat": 0.18,
+   "coatRough": 0.3,
+   "ior": 1.5,
+   "sss": 0.12,
+   "bump": [
+    0.5,
+    0.008
+   ]
+  },
+  "pvc_red_p": {
+   "colour": "#931c1c",
+   "rough": 0.36,
+   "metal": 0.0,
+   "coat": 0.18,
+   "coatRough": 0.3,
+   "ior": 1.5,
+   "sss": 0.12,
+   "bump": [
+    0.5,
+    0.008
+   ]
+  },
+  "dupont": {
+   "colour": "#161618",
+   "rough": 0.45,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.3,
+    0.005
+   ]
+  },
+  "pvc_red": {
+   "colour": "#d8301f",
+   "rough": 0.36,
+   "metal": 0.0,
+   "coat": 0.18,
+   "coatRough": 0.3,
+   "ior": 1.5,
+   "sss": 0.12,
+   "bump": [
+    0.5,
+    0.008
+   ]
+  },
+  "pvc_blue": {
+   "colour": "#1d2390",
+   "rough": 0.36,
+   "metal": 0.0,
+   "coat": 0.18,
+   "coatRough": 0.3,
+   "ior": 1.5,
+   "sss": 0.12,
+   "bump": [
+    0.5,
+    0.008
+   ]
+  },
+  "pvc_black": {
+   "colour": "#151516",
+   "rough": 0.36,
+   "metal": 0.0,
+   "coat": 0.18,
+   "coatRough": 0.3,
+   "ior": 1.5,
+   "sss": 0.12,
+   "bump": [
+    0.5,
+    0.008
+   ]
+  },
+  "pvc_yellow": {
+   "colour": "#e0a514",
+   "rough": 0.36,
+   "metal": 0.0,
+   "coat": 0.18,
+   "coatRough": 0.3,
+   "ior": 1.5,
+   "sss": 0.12,
+   "bump": [
+    0.5,
+    0.008
+   ]
+  },
+  "pvc_green": {
+   "colour": "#0b5b3c",
+   "rough": 0.36,
+   "metal": 0.0,
+   "coat": 0.18,
+   "coatRough": 0.3,
+   "ior": 1.5,
+   "sss": 0.12,
+   "bump": [
+    0.5,
+    0.008
+   ]
+  },
+  "shrink_red": {
+   "colour": "#9c1f20",
+   "rough": 0.42,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "sss": 0.2,
+   "bump": [
+    0.8,
+    0.02
+   ]
+  },
+  "shrink_black": {
+   "colour": "#17171a",
+   "rough": 0.5,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "bump": [
+    0.8,
+    0.02
+   ]
+  },
+  "pvc_white": {
+   "colour": "#e8e6df",
+   "rough": 0.36,
+   "metal": 0.0,
+   "coat": 0.18,
+   "coatRough": 0.3,
+   "ior": 1.5,
+   "sss": 0.12,
+   "bump": [
+    0.5,
+    0.008
+   ]
+  },
+  "ribbon_red": {
+   "colour": "#c4222b",
+   "rough": 0.32,
+   "metal": 0.0,
+   "coat": 0.25,
+   "coatRough": 0.25,
+   "ior": 1.5,
+   "sss": 0.08
+  },
+  "ribbon_blue": {
+   "colour": "#1c2c66",
+   "rough": 0.32,
+   "metal": 0.0,
+   "coat": 0.25,
+   "coatRough": 0.25,
+   "ior": 1.5,
+   "sss": 0.08
+  },
+  "ribbon_green": {
+   "colour": "#0f5f55",
+   "rough": 0.32,
+   "metal": 0.0,
+   "coat": 0.25,
+   "coatRough": 0.25,
+   "ior": 1.5,
+   "sss": 0.08
+  },
+  "ribbon_black": {
+   "colour": "#141416",
+   "rough": 0.32,
+   "metal": 0.0,
+   "coat": 0.25,
+   "coatRough": 0.25,
+   "ior": 1.5,
+   "sss": 0.08
+  },
+  "tie": {
+   "colour": "#b08a5c",
+   "rough": 0.6,
+   "metal": 0.0,
+   "coatRough": 0.1,
+   "ior": 1.5,
+   "sss": 0.1
+  }
+ },
+ "cables": {
+  "power-in": {
+   "start": null,
+   "end": null,
+   "lets": [
+    0,
+    1
+   ],
+   "takes": [
+    0,
+    1
+   ]
+  },
+  "shrink-plus": {
+   "start": null,
+   "end": null,
+   "lets": [
+    0,
+    1
+   ],
+   "takes": [
+    0,
+    1
+   ]
+  },
+  "power-switched": {
+   "start": "board",
+   "end": null,
+   "lets": [
+    0.02,
+    0.55
+   ],
+   "takes": [
+    1,
+    2
+   ]
+  },
+  "shrink-minus": {
+   "start": null,
+   "end": "board",
+   "lets": [
+    1,
+    2
+   ],
+   "takes": [
+    0.2,
+    2.2
+   ]
+  },
+  "gnd-board": {
+   "start": null,
+   "end": "board",
+   "lets": [
+    1,
+    2
+   ],
+   "takes": [
+    0.3,
+    0.97
+   ]
+  },
+  "gnd-loop-1": {
+   "start": null,
+   "end": "board",
+   "lets": [
+    1,
+    2
+   ],
+   "takes": [
+    0.12,
+    0.8
+   ]
+  },
+  "gnd-loop-2": {
+   "start": null,
+   "end": "board",
+   "lets": [
+    1,
+    2
+   ],
+   "takes": [
+    0.12,
+    0.8
+   ]
+  },
+  "coil-red": {
+   "start": "motor",
+   "end": null,
+   "lets": [
+    0.004,
+    0.085
+   ],
+   "takes": [
+    1,
+    2
+   ]
+  },
+  "coil-blue": {
+   "start": "motor",
+   "end": null,
+   "lets": [
+    0.004,
+    0.085
+   ],
+   "takes": [
+    1,
+    2
+   ]
+  },
+  "coil-green": {
+   "start": "motor",
+   "end": null,
+   "lets": [
+    0.004,
+    0.085
+   ],
+   "takes": [
+    1,
+    2
+   ]
+  },
+  "coil-black": {
+   "start": "motor",
+   "end": null,
+   "lets": [
+    0.004,
+    0.085
+   ],
+   "takes": [
+    1,
+    2
+   ]
+  }
+ },
+ "wires": [
+  {
+   "id": "vmot",
+   "net": "+12 V",
+   "from": "A3",
+   "to": "E3",
+   "colour": "red",
+   "seen": true,
+   "mm": 13
+  },
+  {
+   "id": "gnd-link",
+   "net": "GND",
+   "from": "F3",
+   "to": "L3",
+   "colour": "blue",
+   "seen": true,
+   "mm": 23
+  },
+  {
+   "id": "v5-driver",
+   "net": "5 V",
+   "from": "K3",
+   "to": "I19",
+   "colour": "red",
+   "seen": false,
+   "mm": 54
+  },
+  {
+   "id": "vin",
+   "net": "+12 V",
+   "from": "A8",
+   "to": "L19",
+   "colour": "red",
+   "seen": false,
+   "mm": 67
+  },
+  {
+   "id": "gnd-nano",
+   "net": "GND",
+   "from": "L5",
+   "to": "K19",
+   "colour": "black",
+   "seen": false,
+   "mm": 43
+  },
+  {
+   "id": "v5-mode",
+   "net": "5 V",
+   "from": "I18",
+   "to": "F10",
+   "colour": "red",
+   "seen": false,
+   "mm": 36
+  },
+  {
+   "id": "step",
+   "net": "STEP",
+   "from": "A13",
+   "to": "K10",
+   "colour": "yellow",
+   "seen": true,
+   "mm": 29
+  },
+  {
+   "id": "enable",
+   "net": "ENABLE",
+   "from": "E13",
+   "to": "E10",
+   "colour": "yellow",
+   "seen": true,
+   "mm": 12
+  },
+  {
+   "id": "dir",
+   "net": "DIR",
+   "from": "H13",
+   "to": "L10",
+   "colour": "green",
+   "seen": true,
+   "mm": 16
+  }
+ ],
+ "bridges": {
+  "both": [
+   [
+    "E3",
+    "E4"
+   ],
+   [
+    "F3",
+    "F4"
+   ],
+   [
+    "K3",
+    "K4"
+   ],
+   [
+    "L3",
+    "L4"
+   ],
+   [
+    "G3",
+    "G4"
+   ],
+   [
+    "H3",
+    "H4"
+   ],
+   [
+    "I3",
+    "I4"
+   ],
+   [
+    "J3",
+    "J4"
+   ],
+   [
+    "A3",
+    "A4"
+   ],
+   [
+    "A4",
+    "A5"
+   ],
+   [
+    "A5",
+    "A6"
+   ],
+   [
+    "A6",
+    "A7"
+   ],
+   [
+    "A7",
+    "A8"
+   ],
+   [
+    "C4",
+    "C5"
+   ],
+   [
+    "C5",
+    "C6"
+   ],
+   [
+    "C6",
+    "C7"
+   ],
+   [
+    "A13",
+    "A14"
+   ],
+   [
+    "E13",
+    "E14"
+   ],
+   [
+    "H13",
+    "H14"
+   ],
+   [
+    "E10",
+    "E9"
+   ],
+   [
+    "K10",
+    "K9"
+   ],
+   [
+    "L10",
+    "L9"
+   ],
+   [
+    "F10",
+    "F9"
+   ],
+   [
+    "L5",
+    "L4"
+   ],
+   [
+    "E19",
+    "E20"
+   ],
+   [
+    "F19",
+    "F20"
+   ],
+   [
+    "J18",
+    "I18"
+   ],
+   [
+    "I18",
+    "I19"
+   ],
+   [
+    "I19",
+    "I20"
+   ],
+   [
+    "K19",
+    "K20"
+   ],
+   [
+    "K18",
+    "K19"
+   ],
+   [
+    "L19",
+    "L20"
+   ]
+  ],
+  "drv8825": [
+   [
+    "F10",
+    "G10"
+   ],
+   [
+    "G10",
+    "H10"
+   ],
+   [
+    "G10",
+    "G9"
+   ],
+   [
+    "H10",
+    "H9"
+   ],
+   [
+    "I9",
+    "J9"
+   ]
+  ],
+  "tmc2209": []
+ },
+ "encoder": {
+  "SDA": {
+   "hole": "E19",
+   "colour": "white",
+   "mm": 241
+  },
+  "SCL": {
+   "hole": "F19",
+   "colour": "yellow",
+   "mm": 243
+  },
+  "VCC": {
+   "hole": "J18",
+   "colour": "red",
+   "mm": 250
+  },
+  "GND": {
+   "hole": "K18",
+   "colour": "black",
+   "mm": 258
+  }
+ },
+ "motor": {
+  "G3": "red",
+  "H3": "blue",
+  "I3": "green",
+  "J3": "black"
+ },
+ "jack": {
+  "GND": [
+   "C7",
+   "K20",
+   "K19"
+  ],
+  "+12 V": [
+   "A6"
+  ]
+ },
+ "board": [
+  15.69,
+  29.91,
+  10.72,
+  2.54
+ ],
+ "loom": {
+  "radius": 0.31,
+  "points": 240,
+  "wires": [
+   "vcc",
+   "gnd",
+   "scl",
+   "sda"
+  ],
+  "covers": {
+   "vcc": "pvc_red",
+   "gnd": "pvc_black",
+   "scl": "pvc_yellow",
+   "sda": "pvc_white"
+  }
+ },
+ "mm": {
+  "axis": [
+   65.0,
+   0,
+   14.0
+  ],
+  "arm": 75.0,
+  "armZero": -1.5707963267948966,
+  "seam": 70.0,
+  "floor": 3.0
+ }
+}

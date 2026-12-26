@@ -283,7 +283,7 @@ def fixed(driver="drv8825"):
     W["spade-switched"], W["sleeve-switched"] = spade(up_b, d1, "black")            # as built: live +12 V in black, so the guide labels it
     W["spade-in"], W["sleeve-in"] = spade(lo_b, d2, "red")
     W["coil-plug"] = box("dupont", (2.5, 10.2, 14.0), (*coil_centre(), D.BOARD_TOP + D.SPACER_H + 7.1), mat("dupont", "#161618", .45, bump=(.3, .005)), .2, 2)
-    p = []
+    p, pins = [], set()
     for a, b in D.BRIDGES + (D.BRIDGES_DRV8825 if driver == "drv8825" else D.BRIDGES_TMC2209):    # solder run along the board between joined holes
         p_, q = V(D.hole(a)), V(D.hole(b))
         p.append(tube("bridge", [p_.lerp(q, t / 6) + V((0, 0, -D.PCB_T - .15)) for t in range(7)], .6, solder(), 10))
@@ -293,20 +293,28 @@ def fixed(driver="drv8825"):
             b = dome(0, 0, 0, .9, 1.0)
             b.data.transform(Matrix.Translation((x, y, D.BOARD_Z)) @ Matrix.Rotation(pi, 4, "X"))
             p.append(b)
+            pins.add(f"{c}{r_}")
+    for a in sorted({h for pair in D.BRIDGES + (D.BRIDGES_DRV8825 if driver == "drv8825" else D.BRIDGES_TMC2209) for h in pair} - pins):   # and a rounder joint at each wire end
+        x, y, z = D.hole(a)
+        b = dome(0, 0, 0, .88, .62)
+        b.data.transform(Matrix.Translation((x, y, D.BOARD_Z)) @ Matrix.Rotation(pi, 4, "X"))
+        p.append(b)
     W["solder-side"] = join("solder-side", p)
     return W
 
 
-def routes(arm=0.0, driver="drv8825", log=False):
-    """The settled routes: {id: (points, radius)}. Settling takes a minute, so the result is kept."""
+def routes(arm=0.0, log=False):
+    """The settled routes: {id: (points, radius)}, clear of either driver. The result is kept, so it is worked out once."""
     runs = plan(arm)
-    key = hashlib.sha1((HERE / "relax.py").read_bytes() + (HERE / "parts.py").read_bytes() + (HERE / "dims.py").read_bytes() + driver.encode())
+    key = hashlib.sha1((HERE / "relax.py").read_bytes() + (HERE / "parts.py").read_bytes() + (HERE / "dims.py").read_bytes())
     for n, r in runs.items():
         key.update(n.encode() + np.array([tuple(p) for p in r.path]).round(4).tobytes() + repr((np.round(r.r, 4).tolist(), r.pin, r.touch, r.zone, r.bond, r.hold)).encode())
     f = HERE / "_out" / f"routes_{key.hexdigest()[:16]}.npz"
     if not f.exists():
         import parts
-        bodies = {**parts.build(driver=driver, arm=arm), **fixed(driver)}
+        bodies = {**parts.build(arm=arm), **fixed()}
+        bodies["driver-tmc2209"] = parts.tmc2209()
+        bodies["driver-tmc2209"].matrix_world = parts.driver_place()
         X = settle(runs, bodies, log=log)
         for o in bodies.values():
             bpy.data.objects.remove(o, do_unlink=True)
@@ -330,7 +338,7 @@ def hull(pts):
 
 
 def build(arm=0.0, driver="drv8825", log=False):
-    paths, _ = routes(arm, driver, log)
+    paths, _ = routes(arm, log)
     W = fixed(driver)
     P = {n: p for n, (p, _) in paths.items()}
     for w in D.WIRES:
