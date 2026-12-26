@@ -137,6 +137,20 @@ async function run(name) {
       await click('[data-handle]');
     }
 
+    // The guide fills the window, so the steps beside the model must let the page scroll on.
+    const wheelAt = await cdp.eval(`(() => {
+      const r = document.querySelector('[data-panel]:not([hidden]) [data-body]').getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    })()`);
+    for (let i = 0; i < 6; i += 1) {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: wheelAt[0], y: wheelAt[1], deltaX: 0, deltaY: 400 });
+      await sleep(150);
+    }
+    check('scrolling over the steps reaches the text below', await until('scrollY > 0', 3000));
+    await cdp.eval(`document.querySelector('[data-panel]:not([hidden]) a[href="#all-steps"]').click()`);
+    check('"All steps" leads to the text', await until(
+      `Math.abs(document.getElementById('all-steps').getBoundingClientRect().top) < innerHeight / 2`, 3000));
+
     await motion(false);
     await open(`${PAGE}#step-${STEPS[middle].id}`);
     for (const step of STEPS.slice(middle + 1, middle + 3)) {

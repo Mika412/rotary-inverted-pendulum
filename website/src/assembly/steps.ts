@@ -92,7 +92,7 @@ export const STEPS: readonly Step[] = [
     check: 'Every strip stands straight. Plug the Nano and the driver in while you solder and they line up by themselves.',
     avoid: 'Solder one pin of each strip first. A crooked strip is easy to fix now and very hard later.',
     labels: [
-      { text: 'Nano, rows 14 and 20', at: hole('B20', 8.5) },
+      { text: 'Nano, rows 14 and 20', at: hole('E20', 8.5) },
       { text: 'Driver, rows 4 and 9', at: hole('E9', 8.5) },
       { text: 'Motor header, G3 to J3', at: hole('I3', 8) },
     ],
@@ -304,7 +304,7 @@ export const STEPS: readonly Step[] = [
     does: 'Push the switch into the large hole from outside until it clicks. Crimp a spade onto the jack’s red lead and one onto a second thick lead, then slide both onto the switch.',
     check: 'Pull gently on each spade. The clear sleeves cover all the bare metal.',
     avoid: 'The second lead carries 12 V even though the one in the photographed rig is black. Use red if you have it, or mark it.',
-    labels: [{ text: 'Black, but this is +12 V', at: [31, 12, 28] }],
+    labels: [{ text: 'Black, but this is +12 V', at: [12.4, -14.4, 32.9] }],
     shot: {
       on: PANEL,
       arrive: [
@@ -348,14 +348,14 @@ export const STEPS: readonly Step[] = [
     avoid: 'Lay the thick leads down beside the driver. The motor sits close above them.',
     labels: [
       { text: 'USB lines up with its slot', at: [-25.4, 41, 25] },
-      { text: 'Corner bracket', at: [20, -5, 12] },
+      { text: 'Corner bracket', at: [22.4, -4.5, 12] },
     ],
     shot: {
       on: BOX,
       loom: 'out',
       lift: { board: { from: [0, -10, 42] } },
       bench: -2,
-      view: { yaw: 24, pitch: 52, at: [0, 6, 26], size: 58 },
+      view: { yaw: 24, pitch: 61, at: [0, 4, 24], size: 58 },
     },
   },
   {
@@ -428,9 +428,9 @@ export const STEPS: readonly Step[] = [
       tmc2209: 'The TMC2209 orders the coils differently. On the original rig, turning the black plug around from its DRV8825 position worked. The picture does not show that, so check your coils with a multimeter as the [electronics page](/build/electronics/#wiring--not-a-like-for-like-pin-swap) explains.',
     },
     labels: [
-      { text: 'White plug', at: [-26, 0, 51], unit: 'motor' },
-      { text: 'Black plug on G3 to J3', at: hole('H3', 12) },
-      { text: 'Spare cable', at: [-5, -30, 22] },
+      { text: 'White plug', at: [-26.4, -5, 53], unit: 'motor' },
+      { text: 'Black plug on G3 to J3', at: [9.8, 6, 25] },
+      { text: 'Spare cable', at: [0.9, -33.6, 14] },
     ],
     shot: {
       on: [...BOX, ...UNIT, ...CABLE],
@@ -442,8 +442,9 @@ export const STEPS: readonly Step[] = [
         { parts: ['coil-plug'], from: [0, 0, 16], together: true },
       ],
       lift: { motor: { from: [0, 0, 62], to: [0, 0, 62] } },
+      cut: { parts: ['base', ...FEET], axis: 'y', at: -31, keep: 1 },
       bench: -2,
-      view: { yaw: -36, pitch: 32, at: [0, 0, 66], size: 78 },
+      view: { yaw: -12, pitch: 37, at: [0, 0, 62], size: 82 },
     },
   },
   {

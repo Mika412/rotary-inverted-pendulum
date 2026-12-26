@@ -74,7 +74,7 @@ const chapters = CHAPTERS.map((name) => ({
 
     {STEPS.map((step, index) => (
       <article class="asm__step" data-panel={step.id} hidden={index !== 0}>
-        <p class="asm__where">{step.chapter}, step {index + 1} of {STEPS.length}</p>
+        <p class="asm__where"><span>{step.chapter}, step {index + 1} of {STEPS.length}</span><a href="#all-steps">All steps</a></p>
         <h2 class="asm__title">{step.title}</h2>
         <div class="asm__body" data-body>
           {step.needs.length > 0 && (
@@ -240,7 +240,7 @@ const chapters = CHAPTERS.map((name) => ({
   }
   .asm__handle { display: none; }
   .asm__step { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 0.75rem; }
-  .asm__where { color: var(--sl-color-text-accent); font-weight: 600; font-size: 0.9375rem; }
+  .asm__where { display: flex; justify-content: space-between; gap: 1rem; color: var(--sl-color-text-accent); font-weight: 600; font-size: 0.9375rem; }
   .asm__title {
     font-size: 1.75rem;
     line-height: 1.18;
@@ -253,7 +253,6 @@ const chapters = CHAPTERS.map((name) => ({
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
     gap: 1rem;
