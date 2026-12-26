@@ -132,8 +132,11 @@ def printed(name, colour, *, absorb=None, rim=None, up=None, layer=.2, raster=.4
     return m
 
 
-def blue(): return printed("pla_blue", "#84b8fb", absorb=("#3f80f2", .07), trans=.48, sss=.62, scale=3.0, rough=.22, streak=.018, aniso=.6, gloss=.75, relief=.013, rim=69.5, vary=.42)
-def blue_arm(): return printed("pla_blue_arm", "#84b8fb", absorb=("#6fa3f5", .025), trans=.26, sss=.62, scale=3.0, rough=.22, streak=.018, aniso=.6, gloss=.75, relief=.013, vary=.42)          # hollow print, solid mesh: less tint through it
+# The photos show a clear blue PLA: the yellow bracket glows through the wall, pockets inside show as
+# paler or darker patches, and far things blur out. So most of the light goes through, roughly.
+SHELL = dict(sss=.30, scale=2.4, rough=.20, streak=.03, aniso=.6, gloss=.75, vary=.55)
+def blue(): return printed("pla_blue", "#a8d0f3", absorb=("#3f88e6", .052), trans=.70, relief=.016, rim=69.5, **SHELL)
+def blue_arm(): return printed("pla_blue_arm", "#9accf5", absorb=("#5c9bee", .026), trans=.52, relief=.016, **SHELL)          # hollow print, solid mesh: less tint through it
 NEON = dict(sss=.4, scale=1.4, rough=.38, streak=.03, aniso=.3, emit=.05, relief=.012, vary=.4)
 def neon(): return printed("pla_neon", "#d2e600", **NEON)
 def neon_flat(): return printed("pla_neon_flat", "#d2e600", up="y", **NEON)
@@ -339,7 +342,7 @@ def finned(l, w, h, base, n, tip, root):
             q.append(a)
     if abs(q[0][0] - q[-1][0]) + abs(q[0][1] - q[-1][1]) < 1e-5:
         q.pop()
-    o = plate("sink", q, [], -l / 2, l / 2, alu(), r=.05)
+    o = plate("sink", q, [], -l / 2, l / 2, mat("sink_alu", "#d5d9dc", .46, 1.0, rough_noise=.07, bump=(.35, .006)), r=.05)
     return bake(o, Matrix(((0, 0, 1, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1))))
 
 
@@ -454,92 +457,126 @@ def ceramic_cap():
 
 # --- motor -------------------------------------------------------------------------------------------
 def motor():
-    """Origin on the rear face, shaft up +z, plug towards +y (turned with the bracket)."""
+    """Usongshine 17HS4023, from the photos of it out of the rig.
+
+    Origin on the rear face, shaft up +z, plug towards +y (turned with the bracket).
+    """
     w, H = D.MOTOR_W, D.MOTOR_BODY
-    def cham(w, c): return [(-w / 2 + c, -w / 2), (w / 2 - c, -w / 2), (w / 2, -w / 2 + c), (w / 2, w / 2 - c), (w / 2 - c, w / 2), (-w / 2 + c, w / 2), (-w / 2, w / 2 - c), (-w / 2, -w / 2 + c)]
+    L, K = D.MOTOR_LAM, D.MOTOR_REAR
+    def octagon(w, c): return [(-w / 2 + c, -w / 2), (w / 2 - c, -w / 2), (w / 2, -w / 2 + c), (w / 2, w / 2 - c), (w / 2 - c, w / 2), (-w / 2 + c, w / 2), (-w / 2, w / 2 - c), (-w / 2, -w / 2 + c)]
+    def quarter(pts, q): return [(x * math.cos(q * pi / 2) - y * math.sin(q * pi / 2), x * math.sin(q * pi / 2) + y * math.cos(q * pi / 2)) for x, y in pts]
+    ch, e = D.MOTOR_CHAMFER, L["half"]
     h4 = [(sx * D.MOTOR_HOLES / 2, sy * D.MOTOR_HOLES / 2) for sx in (-1, 1) for sy in (-1, 1)]
-    paint = mat("motor_paint", "#101114", .30, .0, coat=.35, coat_rough=.25, bump=(.6, .01))
-    face = mat("motor_face", "#ddd6c8", .27, 1.0, aniso=.55, rough_noise=.05)
-    lam = mat("lamination", "#a9acaf", .38, 1.0)
-    rear = mat("motor_rear", "#141517", .42, .0, coat=.15, bump=(.9, .02))
-    L0, L1, C0, C1 = 7.8, H - 7.8, 10.1, H - 9.6            # photo: stack 7.8 mm in from either end, 3.3 mm of it bare at the corners
-    o = [plate("rear", cham(w, 4.4), [circle(*p, 2.7, 32) for p in h4] + [circle(0, 0, 5.6, 48)], 0, L0, rear, paint, r=.25)]
-    o.append(lathe("rearbrg", [(0, .55), (2.4, .55), (2.5, .75), (2.9, .75), (3.0, .5), (5.2, .5), (5.45, .7), (5.6, 1.6)][::-1], mat("bearing_grey", "#7d7a75", .38, 1.0), 48))
-    for x, y in h4:                               # countersunk M3 cross-head screws, bright in the black rear
-        o.append(cyl("well", 2.7, .1, (x, y, 1.9), void(), seg=28))
-        o.append(lathe("screw", [(0, .55), (1.6, .42), (2.15, .75), (2.25, 1.9)][::-1], steel(), 32, loc=(x, y, 0)))
-        o += [box("cross", (2.3, .5, .3), (x, y, .52), void()), box("cross", (.5, 2.3, .3), (x, y, .52), void())]
-    e = 13.65
-    corner = [(e, -w / 2), (w / 2 - 4.4, -w / 2), (w / 2, -w / 2 + 4.4), (w / 2, -e), (e + 1.2, -e), (e, -e - 1.2)]
-    for q in range(4):
-        rot = [(x * math.cos(q * pi / 2) - y * math.sin(q * pi / 2), x * math.sin(q * pi / 2) + y * math.cos(q * pi / 2)) for x, y in corner]
-        o.append(plate("post", rot, [], L0 - .3, C0, paint, r=.12)); o.append(plate("post", rot, [], C1, L1 + .3, paint, r=.12))
-    z = L0
-    while z < L1 - 1e-6:                          # lamination stack, .5 mm sheets
-        q = plate("lam", cham(w - .12, 5.3), [], z + .03, min(z + .47, L1), paint, r=.05)
-        q.data.materials.append(lam)              # painted on the flats, bare steel at the corners
+    paint = mat("motor_paint", "#131315", .40, coat=.12, coat_rough=.3, bump=(.45, .012))          # satin black, faint orange peel
+    face = mat("motor_face", "#e6e2da", .24, 1.0, aniso=.75, radial=True, rough_noise=.04)          # faced on a lathe: highlights fan out from the shaft
+    bare = mat("lamination", "#b9b7b1", .34, 1.0, rough_noise=.05)
+    dark = mat("lam_dark", "#1c1c1d", .6, .3)
+
+    # rear bell: textured black, engraved, screws sunk in round wells
+    o = [plate("rear", octagon(w, ch), [circle(*q, K["well_d"] / 2, 40) for q in h4] + [circle(0, 0, K["bore_d"] / 2, 56)], 0, L["z0"], paint, r=.45, seg=3)]
+    o.append(bake(label_quad("engraving", 0, 0, 0, 23.4, 15.0, tex_mat("motor_engraving", "motor", rough=.4)), T((0, 11.9, -.012)) @ Matrix.Rotation(pi, 4, "Y")))
+    for x, y in h4:
+        o.append(lathe("well", [(K["well_d"] / 2, .3), (K["well_d"] / 2, 2.6), (0, 2.6)], paint, 40, loc=(x, y, 0)))
+        r = K["screw_d"] / 2                      # raised cheese head with a six-lobe and cross recess
+        head = lathe("screw", [(0, .75), (1.35, .72), (1.95, .86), (r - .06, 1.15), (r, 1.45), (r, 2.6)], steel(), 48, loc=(x, y, 0))
+        o.append(head)
+        star = []
+        for i in range(48):
+            a = 2 * pi * i / 48
+            star.append(((1.12 + .30 * math.cos(6 * a)) * math.cos(a), (1.12 + .30 * math.cos(6 * a)) * math.sin(a)))
+        o.append(bake(plate("recess", star, [], .55, .80, mat("screw_recess", "#8f8c84", .42, 1.0)), T((x, y, 0)) @ R(17 * (x + 2 * y))))
+        o.append(cyl("pit", .42, .3, (x, y, .66), void(), seg=16))
+    zinc = mat("bearing_grey", "#8d8781", .36, 1.0, aniso=.4, radial=True)
+    b, q_ = K["bore_d"] / 2, K["race_d"] / 2
+    o.append(lathe("bore", [(b, .25), (b, .9), (b - .12, 1.0), (b - .12, 1.5), (b - .3, 1.6), (b - .3, 2.4)], mat("bore_steel", "#c3c2bd", .25, 1.0), 56))
+    o.append(lathe("race", [(q_ + .3, 2.4), (q_, 1.0), (q_ - .12, .88), (2.8, .88), (2.72, 1.0), (2.72, 2.2)], zinc, 56))
+    o.append(lathe("gap", [(2.75, 1.9), (0, 1.9)], void(), 40))
+    s = K["shaft_d"] / 2
+    o.append(lathe("rearend", [(0, .62), (.5, .60), (s - .25, .62), (s, .85), (s, 1.9)], zinc, 48))
+
+    # stator: thin sheets, flush and painted on the flats, set back and bare where the corners are cut
+    z, n = L["z0"], 14
+    step = (L["z1"] - L["z0"]) / n
+    c2 = L["chamfer"]
+    for i in range(n):
+        z0, z1 = L["z0"] + i * step + .035, L["z0"] + (i + 1) * step - .035
+        q = plate("lam", octagon(w - .10, c2), [], z0, z1, paint, r=.04)
+        q.data.materials.append(bare)
         for f_ in q.data.polygons:
-            if min(abs(f_.normal.x), abs(f_.normal.y)) > .5:
+            v = f_.center
+            if min(abs(v.x), abs(v.y)) > e - .4 and L["corner_z0"] - .1 < v.z < L["corner_z1"] + .1:
                 f_.material_index = 3
         o.append(q)
-        z += .5
-    o.append(plate("lamcore", cham(w - 1.0, 6.9), [], L0 - .1, L1 + .1, mat("lam_dark", "#2b2c2e", .6, .6)))
-    o.append(plate("front", cham(w, 4.4), [circle(*p, 1.45, 28) for p in h4], L1, H, face, paint, r=.0))
-    for p in h4:                                 # M3 threads: a stack of thin crests
-        prof = []
-        zz = H
-        prof.append((1.62, H + .001)); prof.append((1.47, H - .16))
-        while zz > H - 5:
-            zz -= .25
-            prof += [(1.24, zz), (1.47, zz - .25)]
-            zz -= .25
-        th = lathe("thread", prof, mat("thread", "#6b665e", .38, 1.0), 24, 20)
+    o.append(plate("lamcore", octagon(w - .55, c2 + .1), [], L["z0"] - .1, L["z1"] + .1, dark))
+    t_ = .004                                     # a hair proud of the bell, so no seam shows
+    corner = [(e, -w / 2 - t_), (w / 2 - ch, -w / 2 - t_), (w / 2 + t_, -w / 2 + ch), (w / 2 + t_, -e), (w / 2 - 1.4, -e), (e, -w / 2 + 1.4)]
+    for q in range(4):                            # the bells reach further along the stack at the corners
+        o.append(plate("post", quarter(corner, q), [], 1.0, L["corner_z0"], paint, r=.10, seg=2))
+        o.append(plate("post", quarter(corner, q), [], L["corner_z1"], H - 1.0, paint, r=.10, seg=2))
+
+    # front bell: black sides, a bare machined face with a hairline of paint at its edge
+    o.append(plate("front", octagon(w, ch), [circle(*q, 1.62, 32) for q in h4], L["z1"], H, face, paint, r=.18, seg=2))
+    for q in h4:                                  # M3 thread, its first turn chamfered
+        prof, zz = [(1.72, H + .002), (1.48, H - .22)], H - .22
+        while zz > H - 4.6:
+            prof += [(1.24, zz - .2), (1.27, zz - .25), (1.50, zz - .45), (1.50, zz - .5)]
+            zz -= .5
+        th = lathe("thread", prof, mat("thread", "#8a857b", .34, 1.0), 28, 20)
         th.data.flip_normals()
-        o.append(bake(th, T((*p, 0))))
-        o.append(cyl("bottom", 1.45, .1, (*p, H - 5.3), void(), seg=20))
-    pr = D.PILOT_D / 2
-    o.append(lathe("pilot", [(4.4, H + .3), (4.4, H + D.PILOT_H - .25), (4.6, H + D.PILOT_H - .1), (pr - .25, H + D.PILOT_H - .1), (pr, H + D.PILOT_H - .35), (pr, H + .7), (pr - .3, H + .55), (pr - .3, H + .35), (pr, H + .25), (pr, H)], mat("pilot", "#d0d1d1", .25, 1.0), 72))
-    o.append(lathe("label", [(4.35, H + D.PILOT_H - .1), (4.35, H + D.PILOT_H), (pr - .4, H + D.PILOT_H), (pr - .33, H + D.PILOT_H - .1)], mat("motor_label", "#19191b", .42, bump=(.25, .008)), 72))
-    o.append(cyl("race", 4.4, .3, (0, 0, H + .4), steel()))
-    o.append(lathe("raceo", [(4.35, H + .9), (3.5, H + .9), (3.4, H + .6), (2.9, H + .6)], steel(), 48))
-    # D-shaft: round near the bearing, 4.5 mm across the flat above
-    r = D.SHAFT_D / 2
-    f = D.SHAFT_FLAT - r
+        o.append(bake(th, T((*q, 0))))
+        o.append(cyl("bottom", 1.45, .05, (*q, H - 4.8), void(), seg=20))
+    # pilot: turned ring that flares in two steps to the face, black disc flush on top right to its edge
+    pr, t = D.PILOT_D / 2, H + D.PILOT_H
+    ring = mat("pilot", "#d9d8d5", .20, 1.0, aniso=.5, radial=True)
+    o.append(lathe("pilot", [(pr - .42, t - .06), (pr - .30, t - .10), (pr - .22, H + 1.15), (pr - .10, H + 1.08), (pr - .08, H + .82), (pr - .20, H + .74), (pr - .18, H + .52), (pr, H + .42), (pr, H + .12), (pr + .06, H - .02)], ring, 96))
+    o.append(lathe("disc", [(4.35, t - .35), (4.35, t - .02), (4.42, t), (pr - .46, t), (pr - .38, t - .08), (pr - .40, t - .3)], mat("motor_label", "#1b1b1c", .52, bump=(.22, .012)), 96))
+    o.append(lathe("lip", [(4.35, t - .1), (4.30, H + 1.1), (4.24, H + 1.0), (4.20, H + .6)], ring, 56))
+    o.append(lathe("raceo", [(4.24, H + .62), (3.72, H + .62), (3.66, H + .52), (3.66, H - .3)], ring, 56))
+    o.append(lathe("seal", [(3.70, H + .30), (3.30, H + .30)], void(), 48))
+    o.append(lathe("racei", [(3.36, H - .3), (3.36, H + .55), (3.28, H + .62), (2.72, H + .62), (2.66, H + .5), (2.50, H + .5)], ring, 56))
     fixed = o
-    o = []
-    a0 = math.acos(f / r)
-    flat = [(r * math.cos(a), r * math.sin(a)) for a in (a0 + (2 * pi - 2 * a0) * i / 40 for i in range(41))]
-    top = H + D.SHAFT_L
-    sh = mat("shaft", "#c9c7c2", .2, 1.0, aniso=.4, rough_noise=.05)
-    o.append(cyl("shaft", r, 7.0, (0, 0, H + 2.5), sh, seg=56))
-    s = plate("shaftd", flat, [], H + 6.0, top, sh, r=.12)
-    o.append(s)
-    shaft, o = join("motor_shaft", o), fixed
-    # the socket on the side: a PH-style header, wires leaving away from the shaft
-    wh = mat("nylon", "#e9e8e2", .42, sss=.5, sss_scale=1.0)
+
+    # shaft: round where it leaves the bearing, milled flat above with the cutter's round run-out
+    r, f, top = D.SHAFT_D / 2, D.SHAFT_FLAT - D.SHAFT_D / 2, H + D.SHAFT_L
+    sh = mat("shaft", "#cbc7bf", .19, 1.0, aniso=.55, rough_noise=.05)
+    s = lathe("shaft", [(0, H - .4), (r, H - .4), (r, top - .55), (r - .55, top), (0, top)], sh, 72)
+    z1 = H + D.SHAFT_FLAT_Z
+    side = [(f, top + 2), (f, z1 + 1.1)] + [(f + 3.2 * (1 - math.cos(a)), z1 + 1.1 - 3.2 * math.sin(a)) for a in (.12 * i for i in range(1, 9))] + [(f + 6, z1 - 1.5), (f + 6, top + 2)]
+    cutter = plate("mill", side, [], -4, 4, sh)
+    cutter.data.transform(Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1))))
+    from lib import fix_normals
+    shaft = boolean(s, [fix_normals(cutter)])
+    shaft.name = "motor_shaft"
+
+    # socket on the side: black ledge of the rear bell, its green board, the white PH-style shroud
+    wh = mat("nylon", "#eceae3", .40, sss=.5, sss_scale=1.0)
     y0 = w / 2
-    c = [box("shroud", (15.9, 4.9, 1.1), (0, y0 + 2.2, 2.75), wh, .2, 2)]
-    c += [box("cheek", (3.3, 4.9, 5.4), (sx_ * 6.3, y0 + 2.2, 4.9), wh, .25, 2) for sx_ in (-1, 1)]
-    c += [box("back", (15.0, 1.0, 5.2), (0, y0 + .35, 4.9), wh, .2, 1)]
-    dark = mat("nylon_gap", "#6f6e69", .7)
-    c += [box("slot", (.75, 1.9, .06), (sx_ * 6.5, y0 + 2.4, 7.6), dark) for sx_ in (-1, 1)]
-    o.append(join("shroud", c))
-    return join("motor", o), shaft
+    c = [box("ledge", (16.2, 3.4, 2.0), (0, y0 + .5, 1.35), paint, .45, 3)]
+    c += [box("pcb", (16.0, 4.2, .85), (0, y0 + 1.0, 2.75), mat("socket_pcb", "#7f8f3a", .5, coat=.2), .05, 1)]
+    c += [box("floor", (15.9, 3.7, .9), (0, y0 + 1.55, 3.6), wh, .15, 2)]
+    c += [box("cheek", (3.5, 3.7, 5.0), (sx_ * 6.2, y0 + 1.55, 5.65), wh, .22, 2) for sx_ in (-1, 1)]
+    c += [box("lip", (3.5, 1.0, .7), (sx_ * 6.2, y0 + 3.6, 7.8), wh, .2, 2) for sx_ in (-1, 1)]
+    c += [box("back", (15.0, 1.0, 4.9), (0, y0 + .3, 5.6), wh, .2, 1)]
+    dk = mat("nylon_gap", "#8a887f", .7)
+    c += [box("slot", (.8, 1.75, .05), (sx_ * 6.5, y0 + 1.9, 8.155), dk) for sx_ in (-1, 1)]
+    c += [box("slotrim", (1.5, .12, .05), (sx_ * 6.3, y0 + .62, 8.155), dk) for sx_ in (-1, 1)]
+    return join("motor", [*fixed, *c]), shaft
 
 
 COIL_X = [(3.5 - w) * D.MOTOR_PLUG["pitch"] for w in D.MOTOR_PLUG["used"]]     # along the plug, in the motor frame
 
 
 def motor_plug():
-    """The cable's own housing, nested in the socket; same frame as the motor."""
-    wh = mat("nylon", "#e9e8e2", .42, sss=.5, sss_scale=1.0)
-    y0 = D.MOTOR_W / 2
-    r = [box("body", (9.1, 7.2, 3.6), (0, y0 + 4.2, 5.2), wh, .2, 2), box("panel", (7.4, 5.0, .3), (0, y0 + 4.4, 7.05), wh, .12, 1)]
-    r += [box("rail", (.55, 6.6, .8), (sx * 4.3, y0 + 4.3, 7.2), wh, .15, 2) for sx in (-1, 1)]
-    r += [box("base", (13.4, 2.8, 2.6), (0, y0 + 6.3, 4.5), wh, .25, 2)]
-    r += [plate("wing", [(sx * 5.0, y0 + 5.0), (sx * 6.7, y0 + 5.0), (sx * 7.7, y0 + 7.9), (sx * 5.0, y0 + 7.9)][::sx], [], 3.4, 5.6, wh, r=.15) for sx in (-1, 1)]
-    r += [cyl("wh", .8, .1, (x, y0 + 7.72, 4.5), mat("nylon_gap", "#6f6e69", .7), "y", 20) for x in COIL_X]
-    return join("motor_plug", r)
+    """The cable's own housing, pushed into the socket: an H of ribs on top, two wings behind. Same frame as the motor."""
+    wh = mat("nylon", "#eceae3", .40, sss=.5, sss_scale=1.0)
+    y0, z = D.MOTOR_W / 2, D.MOTOR_PLUG["wire_z"]
+    r = [box("body", (8.7, 6.6, 3.4), (0, y0 + 3.9, z + .9), wh, .2, 2), box("sill", (8.7, .8, 1.1), (0, y0 + 1.0, z + 2.6), wh, .15, 2)]
+    r += [box("rail", (.75, 6.0, .95), (sx * 3.95, y0 + 4.1, z + 2.85), wh, .16, 2) for sx in (-1, 1)]
+    r += [box("back", (13.0, 2.4, 2.9), (0, y0 + 6.3, z), wh, .22, 2)]
+    r += [plate("wing", [(sx * 5.0, y0 + 5.0), (sx * 6.5, y0 + 5.0), (sx * 7.6, y0 + 7.6), (sx * 5.0, y0 + 7.6)][::sx], [], z - 1.1, z + 1.3, wh, r=.15) for sx in (-1, 1)]
+    r += [cyl("wh", .82, .1, (x, y0 + 7.48, z), mat("nylon_gap", "#8a887f", .7), "y", 20) for x in COIL_X]
+    o = join("motor_plug", r)
+    return o
 
 
 def motor_heatsink():
@@ -602,9 +639,9 @@ def switch():
     """Round KCD1 rocker. Origin on the panel's outer face, +z out; O at the top (+y)."""
     S = D.SWITCH
     bz, rb, rr = S["bezel_t"], S["bezel_d"] / 2, S["rocker_d"] / 2
-    gl = mat("switch_gloss", "#131314", .44, bump=(.25, .003))
+    gl = mat("switch_gloss", "#161617", .52, bump=(.22, .005))
     sat = mat("switch_satin", "#17171a", .42, bump=(.2, .004))
-    o = [lathe("bezel", [(rr + .2, .4), (rr + .2, bz - .55), (rr + .45, bz - .3), (rr + 1.2, bz - .05), (rb - 1.6, bz - .15), (rb - .5, bz - .6), (rb, bz - 1.35), (rb, 0), (S["body_d"] / 2, 0)], gl, 96, 50)]
+    o = [lathe("bezel", [(rr + .2, .4), (rr + .2, bz - .35), (rr + .45, bz - .12), (rr + .8, bz), (rr + 1.3, bz - .02), (rb - .55, bz - .95), (rb - .18, bz - 1.15), (rb, bz - 1.5), (rb, 0), (S["body_d"] / 2, 0)], gl, 96, 50)]
     o.append(lathe("body", [(S["body_d"] / 2, .05), (S["body_d"] / 2, -S["body_l"] + .8), (S["body_d"] / 2 - .8, -S["body_l"]), (0, -S["body_l"])], sat, 72))
     o.append(lathe("collar", [(S["body_d"] / 2 - .1, -8.2), (S["body_d"] / 2 + .25, -8.5), (S["body_d"] / 2 + .25, -11.6), (S["body_d"] / 2 - .1, -11.9)], sat, 72))
     o += [bake(box("key", (3.4, 1.2, 5.4), (0, S["body_d"] / 2 - .2, -5.0), sat, .3, 1), R(q)) for q in (28, 152, 208, 332)]
@@ -629,11 +666,11 @@ def switch():
     last = 1 + (ring_n - 1) * n
     fs += [(last + i, base + i, base + (i + 1) % n, last + (i + 1) % n) for i in range(n)]
     o.append(obj("rocker", vs, fs, gl, 25))
-    ink = mat("switch_ink", "#dfe1e2", .5)
+    ink = mat("switch_ink", "#b9bbbb", .6)
     zc = 4.55
-    tO = lathe("O", [(1.35, .03), (1.75, .03)], ink, 40)
+    tO = lathe("O", [(1.38, .03), (1.70, .03)], ink, 48)
     o.append(bake(tO, T((0, zc, zt(zc))) @ Matrix.Rotation(math.atan((zt(5) - zt(4))), 4, "X")))
-    o.append(bake(box("I", (.45, 3.3, .02), (0, 0, .03), ink), T((0, -zc, zt(-zc))) @ Matrix.Rotation(math.atan(zt(-4) - zt(-5)), 4, "X")))
+    o.append(bake(box("I", (.40, 3.0, .02), (0, 0, .03), ink), T((0, -zc, zt(-zc))) @ Matrix.Rotation(math.atan(zt(-4) - zt(-5)), 4, "X")))
     # snap ears on the sides, spade blades at the back
     o += [box("ear", (.9, 3.2, 6.0), (s * (S["body_d"] / 2 + .15), 0, -5.2), sat, .3, 1) for s in (-1, 1)]
     o += [box("blade", (.8, 4.75, 7.5), (0, y, -S["body_l"] - 3.4), tin(), .15, 1) for y in (3.7, -3.7)]

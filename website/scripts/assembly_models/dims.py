@@ -95,9 +95,14 @@ MOTOR_Z = PLATE_Z + PLATE_LIP
 MOTOR_FACE_Z = MOTOR_Z + MOTOR_BODY
 PILOT_D, PILOT_H = 22.0, 2.0
 SHAFT_D, SHAFT_FLAT, SHAFT_L = 5.0, 4.5, 21.0   # spec: "ø5 x 21 mm, D-shaped to 4.5 mm"
+SHAFT_FLAT_Z = 3.6         # photo 12: the flat starts 1.6 mm above the pilot ring
 # mesh: the bore's flat faces the arm's tip, so the shaft's flat does too
-MOTOR_PLUG = {"ways": 6, "pitch": 2.0, "used": (1, 3, 4, 6)}     # photo: PH-style plug, 16 mm wide, 4 wires
+MOTOR_PLUG = {"ways": 6, "pitch": 2.0, "used": (1, 3, 4, 6), "reach": 7.7, "wire_z": 5.1}     # photo: PH-style plug, 16 mm wide, 4 wires
 MOTOR_HOLES = 31.0
+# photos 0291 and 0293, scaled by the 42.3 mm body and the 31 mm screw pattern: heights from the rear face
+MOTOR_CHAMFER = 3.85
+MOTOR_LAM = {"half": 13.6, "z0": 8.3, "z1": 15.4, "corner_z0": 10.2, "corner_z1": 13.5, "chamfer": 7.5}
+MOTOR_REAR = {"well_d": 6.0, "screw_d": 4.7, "bore_d": 9.1, "race_d": 7.9, "shaft_d": 4.1}
 HEATSINK = (40.0, 40.0, 11.0)   # spec: NEMA17 pattern; photo: black, cross-cut into flat pins
 HEATSINK_ROT = math.pi / 4      # mesh: the bracket's opening is a 40.2 mm square turned 45 degrees
 

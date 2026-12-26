@@ -1,6 +1,6 @@
-"""Three checks on the model: wiring against the firmware, sizes against the specs, fit against the prints.
+"""Four checks on the model: wiring against the firmware, sizes against the specs, fit against the prints, and no wire through anything.
 
-    uv run --no-project --python 3.13 --with bpy==5.3.1 --with numpy python check.py [wiring|size|fit]
+    uv run --no-project --python 3.13 --with bpy==5.3.1 --with numpy --with scipy python check.py [wiring|size|fit|clash]
 """
 from __future__ import annotations
 
@@ -110,8 +110,8 @@ def fit():
     import lib, parts, wires
     from mathutils.bvhtree import BVHTree
     lib.reset()
-    P = parts.build()
     W = wires.build()
+    P = parts.build()
     allow = {("bearing", "arm"): .12, ("pendulum", "bearing"): .12, ("motor-shaft", "arm"): .1, ("magnet", "pendulum"): .1, ("motor", "bracket"): .08, ("switch", "base"): .25,
              ("jack", "base"): .25, ("bracket", "base"): .1, ("lid", "base"): .1, ("as5600", "arm"): .4}     # two bumps near the groove's mouth grip the board on purpose
     trees, inv = {}, {}
@@ -171,8 +171,64 @@ def fit():
                 expect(False, f"wire {n} touches {k} ({len(h)} faces) near {tuple(round(x, 1) for x in c)}")
 
 
+def clash(limit=.06):
+    """No wire may cut into another wire, into itself, or into any part, except where it is joined to one."""
+    import lib, parts, wires
+    import numpy as np
+    from mathutils import Vector
+    from relax import tree
+    from scipy.spatial import cKDTree
+    for driver in ("drv8825", "tmc2209"):
+        lib.reset()
+        paths, runs = wires.routes(driver=driver)
+        W = {}
+        for n, (p, r) in paths.items():                  # points every 0.25 mm
+            p = np.array([tuple(q) for q in p])
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+            t = np.linspace(0, s[-1], int(s[-1] / .25) + 2)
+            W[n] = np.stack([np.interp(t, s, p[:, i]) for i in range(3)], 1), np.interp(t, s, np.broadcast_to(r, s.shape)), t
+        n0 = len(bad)
+        ids = list(W)
+        for i, a in enumerate(ids):
+            A, ra, sa = W[a]
+            for b in ids[i:]:
+                B, rb, sb = W[b]
+                P = cKDTree(A).query_pairs(2 * ra.max(), output_type="ndarray") if a == b else cKDTree(A).sparse_distance_matrix(cKDTree(B), ra.max() + rb.max(), output_type="coo_matrix")
+                u, v = (P[:, 0], P[:, 1]) if a == b else (P.row, P.col)
+                deep = ra[u] + rb[v] - np.linalg.norm(A[u] - B[v], axis=1)
+                if a == b:
+                    deep[np.abs(sa[u] - sa[v]) < 6 * ra[u]] = 0
+                for x, y, sx in ((a, b, sa[u]), (b, a, sb[v])):
+                    if y in runs[x].mates:
+                        deep[sx < 5.5] = 0               # thin leads start together inside one sleeve
+                if a != b:                               # two wires soldered into one hole from either side
+                    deep[(np.minimum(sa[u], sa[-1] - sa[u]) < 2.5) & (np.minimum(sb[v], sb[-1] - sb[v]) < 2.5)] = 0
+                if len(deep) and deep.max() > limit:
+                    k = int(deep.argmax())
+                    expect(False, f"{driver}: {a} cuts {deep.max():.2f} mm into {b if a != b else 'itself'} near {A[u[k]].round(1).tolist()} ({len(set(u[deep > limit])) * .25:.1f} mm of it)")
+        bodies = {**parts.build(driver=driver), **wires.fixed(driver)}
+        bvh, part = tree(bodies)
+        for n, (A, r, s) in W.items():
+            worst = {}
+            for q, rq, sq in zip(A[::2], r[::2], s[::2]):
+                v = Vector(q)
+                h, nn, f, d = bvh.find_nearest(v, rq)
+                if h is None:
+                    continue
+                k = part[f]
+                if min(sq, s[-1] - sq) < runs[n].zone and k in runs[n].touch:
+                    continue
+                deep = rq - d if (v - h).dot(nn) >= 0 else rq + d
+                if deep > worst.get(k, (limit,))[0]:
+                    worst[k] = (deep, q)
+            for k, (deep, q) in worst.items():
+                expect(False, f"{driver}: {n} cuts {deep:.2f} mm into {k} near {q.round(1).tolist()}")
+        if len(bad) == n0:
+            expect(True, f"{driver}: {len(W)} wires, none cuts into another wire or a part")
+
+
 if __name__ == "__main__":
-    for f in sys.argv[1:] or ("wiring", "size", "fit"):
+    for f in sys.argv[1:] or ("wiring", "size", "fit", "clash"):
         print("==", f)
         globals()[f]()
     print("\n" + (f"{len(bad)} problem(s)" if bad else "all good"))

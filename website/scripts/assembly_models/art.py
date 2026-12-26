@@ -4,7 +4,7 @@ Component and lettering positions were traced from rectified reference photos.
 Each board writes <stem>_col.png (colour), <stem>_orm.png (R 1, G roughness,
 B metalness) and <stem>_h.png (height).
 
-    uv run --no-project --python 3.13 --with opencv-python-headless --with numpy python art.py
+    uv run --no-project --python 3.13 --with opencv-python-headless --with numpy --with pillow python art.py
 """
 from __future__ import annotations
 
@@ -162,15 +162,15 @@ NANO_VIAS = [(9.2, 7.7), (10.0, 8.4), (8.7, 7.0), (10.2, 12.7), (11.3, 12.3), (1
 
 def nano():
     L, W = D.NANO_L, D.NANO_W
-    a = Art("nano", L, W, 56, base="#18557f", rough=0.30)
+    a = Art("nano", L, W, 56, base="#1b5072", rough=0.30)
     for pts, w in NANO_TRACES:
-        a.line(pts, w + 0.26, colour="#0d4474", height=92)
+        a.line(pts, w + 0.26, colour="#123f63", height=92)
     for pts, w in NANO_TRACES:
-        a.line(pts, w, colour="#2076a8", height=128)
+        a.line(pts, w, colour="#256b92", height=128)
     # copper pour shows lighter along the ICSP end
-    a.poly([(38.2, 2.7), (42.9, 2.7), (42.9, 17.6), (34.6, 17.6), (37.4, 14.4)], colour="#1b6f9f", height=126)
+    a.poly([(38.2, 2.7), (42.9, 2.7), (42.9, 17.6), (34.6, 17.6), (37.4, 14.4)], colour="#20668c", height=126)
     for v in NANO_VIAS:
-        a.disc(*v, 0.33, colour="#0d4474"); a.disc(*v, 0.25, colour="#2b83b3", height=135); a.disc(*v, 0.11, colour="#0a2b48", height=60)
+        a.disc(*v, 0.33, colour="#123f63"); a.disc(*v, 0.25, colour="#2f7aa0", height=135); a.disc(*v, 0.11, colour="#0a2b48", height=60)
     x0 = (L - 14 * D.PITCH) / 2
     for i in range(15):
         for y in (W / 2 - 7.62, W / 2 + 7.62):
@@ -215,8 +215,8 @@ def _d(px, py):
 
 def drv8825():
     L, W = D.DRV_L, D.DRV_W
-    a = Art("drv8825", L, W, 80, base="#3c1550", rough=0.27)
-    cu = dict(colour="#a02c86", height=128, rough=.26)
+    a = Art("drv8825", L, W, 80, base="#3a1d45", rough=0.27)
+    cu = dict(colour="#7e2f70", height=128, rough=.26)
     P = lambda *q: [_d(*p) for p in q]
     areas = [
         P((165, 1190), (165, 1040), (255, 1040), (340, 1130), (380, 1200)), P((325, 995), (470, 995), (470, 1025), (865, 1025), (865, 1000), (1000, 1000), (1100, 1045), (1100, 1070), (1010, 1110), (1010, 1195), (965, 1195), (965, 1110), (795, 1110), (790, 1195), (750, 1195), (590, 1070), (590, 1195), (540, 1195), (540, 1090), (430, 1060), (380, 1060)),
@@ -230,27 +230,27 @@ def drv8825():
         P((325, 200), (1130, 200), (1130, 980), (325, 980)),
     ]
     for p in areas:
-        a.poly(p, colour="#2c0f3c", height=96)
-        a.line(p, .18, colour="#2c0f3c", height=96, closed=True)
+        a.poly(p, colour="#2b1434", height=96)
+        a.line(p, .18, colour="#2b1434", height=96, closed=True)
     for p in areas:
         a.poly(p, **cu)
     for pts in (((180, 190), (315, 185)), ((180, 190), (180, 290), (290, 305)), ((180, 960), (180, 510), (290, 420)), ((237, 700), (237, 830)), ((250, 480), (300, 430)), ((180, 950), (240, 1010))):
         a.line(P(*pts), .22, **cu)
     for v in ((1290, 380), (1345, 375), (1290, 435), (1345, 435), (1320, 570), (1380, 565), (1365, 610), (1145, 635), (200, 432), (1650, 1140), (1650, 1175)):
         x, y = _d(*v)
-        a.disc(x, y, .2, colour="#b9439c", height=135); a.disc(x, y, .1, colour="#1d0a29", height=60)
+        a.disc(x, y, .2, colour="#97468a", height=135); a.disc(x, y, .1, colour="#1d0a29", height=60)
     a.line(P((465, 990), (465, 1018), (860, 1018), (860, 1000)), .16, colour="#ece6ee", height=165)
     x0 = (L - 7 * D.PITCH) / 2
     for i in range(8):
         for y in (W / 2 - 6.35, W / 2 + 6.35):
-            a.disc(x0 + D.PITCH * i, y, 1.05, colour="#2c0f3c", height=96)
+            a.disc(x0 + D.PITCH * i, y, 1.05, colour="#2b1434", height=96)
             a.pad(x0 + D.PITCH * i, y, 0.88)
     for (px, py), w, h in (((240, 230), .95, .8), ((240, 380), .95, .8), ((240, 540), .8, .7), ((240, 680), .8, .7), ((240, 850), .85, .8), ((240, 990), .85, .7), ((1220, 250), .85, .7), ((1220, 405), .85, .7),
                            ((1145, 880), .8, .95), ((1310, 880), .5, .95), ((1145, 1000), .8, .95), ((1310, 1000), .5, .95), ((1515, 590), 1.0, 1.35), ((1750, 590), .85, 1.35), ((1515, 755), 1.0, 1.35), ((1750, 755), .85, 1.35),
                            ((1515, 930), 1.0, 1.7), ((1800, 930), .5, 1.7)):
         a.rect(*_d(px, py), w, h, colour="#cfd0d2", rough=.3, metal=1, height=145)
     a.save()
-    b = Art("drv8825_back", L, W, 40, base="#5a1f66", rough=.3)
+    b = Art("drv8825_back", L, W, 40, base="#53255c", rough=.3)
     for i in range(8):
         for y in (W / 2 - 6.35, W / 2 + 6.35):
             b.pad(x0 + D.PITCH * i, y, .88)
@@ -314,10 +314,11 @@ def chips():
     """Laser marking on the packages: subtle, slightly lighter than the resin."""
     a = Art("mcu", 7, 7, 90, base="#2a2b2d", rough=.52)
     ink = "#6d6f72"
+    faint = "#404245"                                    # photo 08: the marking only shows when the light catches it
     a.disc(.95, .95, .42, colour="#1d1e20", height=90)
-    a.text("ATMEL", 3.6, 2.0, size=.72, w=.09, colour=ink, height=112)
+    a.text("ATMEL", 3.6, 2.0, size=.72, w=.09, colour=faint, height=112)
     for i, t in enumerate(("MEGA328P", "U-TH", "1520 7U4")):
-        a.text(t, 3.6, 3.35 + i * 1.05, size=.62, w=.075, colour=ink, height=112)
+        a.text(t, 3.6, 3.35 + i * 1.05, size=.62, w=.075, colour=faint, height=112)
     a.save(grain=5)
     a = Art("sensorchip", 4.9, 3.9, 90, base="#26272a", rough=.5)
     a.disc(.7, 3.2, .33, colour="#191a1c", height=90)
@@ -343,6 +344,33 @@ def sleeve():
     a.save(grain=1)
 
 
+def motor():
+    """The text laser-engraved on the motor's rear face, read off photo 0293: (text, baseline above the shaft, width, cap height), mm."""
+    from PIL import Image, ImageDraw, ImageFont
+    w, h, cy = 23.4, 15.0, 11.9
+    a = Art("motor", w, h, 64, base="#131315", rough=.42, height=120)
+    lines = (("Usongshine", 16.1, 22.2, 2.45), ("Stepping Motor", 12.9, 22.0, 2.3), ("Model:17HS4023", 9.15, 21.3, 2.3), ("LOT NO:240424", 5.9, 21.5, 2.3))
+    faces = [("/System/Library/Fonts/Supplemental/Songti.ttc", 6), ("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 0)]
+    face = next(((f, i) for f, i in faces if Path(f).exists()), None)
+    for text, base, width, cap in lines:
+        if not face:                                     # no serif face on this machine: plotted letters
+            a.text(text, w / 2, h / 2 - (base - cy) - cap / 2, size=cap, w=.2, colour="#d9c6b4", font=cv2.FONT_HERSHEY_COMPLEX, height=90)
+            continue
+        f = ImageFont.truetype(face[0], 400, index=face[1])
+        x0, y0, x1, y1 = f.getbbox("H")
+        l, t, r, b = f.getbbox(text)
+        im = Image.new("L", (r - l + 8, b - t + 8), 0)
+        ImageDraw.Draw(im).text((4 - l, 4 - t), text, 255, font=f)
+        m = np.array(im)
+        sy, sx = cap * a.s / (y1 - y0), width * a.s / (r - l)
+        x, y = (w - width) / 2 * a.s, (h / 2 - (base - cy)) * a.s - (y1 - t + 4) * sy
+        al = cv2.warpAffine(m, np.array([[sx, 0, x], [0, sy, y]]), (a.col.shape[1], a.col.shape[0]), flags=cv2.INTER_AREA).astype(np.float32) / 255
+        for img, c in a._each("#d9c6b4", .55, .3, 80):
+            k = al[..., None] if img.ndim == 3 else al
+            img[:] = (img * (1 - k) + np.array(c) * k).astype(np.uint8)
+    a.save(grain=1.5)
+
+
 def coin():
     """A plain 2p-sized disc: rim, beading and a numeral. Not a reproduction of the coin's design."""
     d = D.COIN["d"]
@@ -358,5 +386,5 @@ def coin():
 
 
 if __name__ == "__main__":
-    for f in (protoboard, nano, drv8825, tmc2209, as5600, chips, sleeve, coin):
+    for f in (protoboard, nano, drv8825, tmc2209, as5600, chips, sleeve, motor, coin):
         f()

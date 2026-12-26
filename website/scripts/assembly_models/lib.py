@@ -41,7 +41,7 @@ def mat(name: str, colour: str = "#888888", rough: float = 0.5, metal: float = 0
         coat_rough: float = 0.1, trans: float = 0.0, ior: float = 1.5, sss: float = 0.0,
         sss_radius=(1.0, 1.0, 1.0), sss_scale: float = 1.0, aniso: float = 0.0, spec: float = 0.5,
         emit: float = 0.0, bump: tuple[float, float] | None = None, rough_noise: float = 0.0,
-        alpha: float = 1.0) -> bpy.types.Material:
+        alpha: float = 1.0, radial: bool = False) -> bpy.types.Material:
     """A cached Principled material. bump = (feature size mm, height mm)."""
     if name in _MATS:
         return _MATS[name]
@@ -66,6 +66,10 @@ def mat(name: str, colour: str = "#888888", rough: float = 0.5, metal: float = 0
     if emit:
         b.inputs["Emission Color"].default_value = c
         b.inputs["Emission Strength"].default_value = emit
+    if radial:                                    # turned on a lathe about the part's own z
+        tg = nt.nodes.new("ShaderNodeTangent")
+        tg.direction_type, tg.axis = "RADIAL", "Z"
+        nt.links.new(tg.outputs[0], b.inputs["Tangent"])
     if bump or rough_noise:
         tc = nt.nodes.new("ShaderNodeTexCoord")
         n = nt.nodes.new("ShaderNodeTexNoise")
@@ -287,8 +291,8 @@ def plate(name, outer, holes, z0, z1, material=None, side=None, r: float = 0.0, 
     return o
 
 
-def smooth_path(pts, step: float = 0.6, tension: float = 0.5):
-    """Centripetal Catmull-Rom through pts, resampled at roughly `step` mm."""
+def smooth_path(pts, step: float = 0.6, tension: float = 0.5, counts=None):
+    """Centripetal Catmull-Rom through pts, resampled at roughly `step` mm (or `counts[i]` pieces between points i and i + 1)."""
     P = [V(p) for p in pts]
     if len(P) < 3:
         n = max(2, int((P[1] - P[0]).length / step))
@@ -300,7 +304,7 @@ def smooth_path(pts, step: float = 0.6, tension: float = 0.5):
         t = [0.0]
         for a, b in ((p0, p1), (p1, p2), (p2, p3)):
             t.append(t[-1] + max(1e-4, (b - a).length ** tension))
-        n = max(3, int((p2 - p1).length / step))
+        n = counts[i - 1] if counts else max(3, int((p2 - p1).length / step))
         for k in range(n):
             u = t[1] + (t[2] - t[1]) * k / n
             A1 = p0 * ((t[1] - u) / (t[1] - t[0])) + p1 * ((u - t[0]) / (t[1] - t[0]))
