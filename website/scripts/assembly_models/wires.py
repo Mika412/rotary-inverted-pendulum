@@ -246,6 +246,7 @@ def plan(arm=0.0):
         r = Run(smooth_path(pts, .8, counts=n), RIBBON_OD / 2, (3.2, 3.6), ("motor-plug", "motor", "coil-plug"), 5.0, hold=.006)
         r.bond = (f"coil-{D.RIBBON[i - 1]}", first, prev, w_) if i else None
         r.first = first
+        r.hank = (first + sum(count[:10]), first + sum(count[:len(rib) - 9]))          # where the tied part begins and ends
         W[f"coil-{c}"], prev = r, first
     return W
 

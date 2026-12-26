@@ -16,7 +16,7 @@
     "export-assets": "uv run --project ../policy python scripts/export_assets.py",
     "test:pipeline": "node tests/pipeline_steps.test.mts",
     "test:assets": "node tests/doc_assets.test.mts",
-    "test:assembly": "node tests/assembly_steps.test.mts"
+    "test:assembly": "node tests/assembly_steps.test.mts && node tests/assembly_motion.test.mts"
   },
   "engines": {
     "//": "Node runs the .mts tests directly. Type stripping is on by default from 22.18, so no --experimental-strip-types flag is needed and none is passed \u2014 which also keeps these scripts working unchanged on Node 24.",

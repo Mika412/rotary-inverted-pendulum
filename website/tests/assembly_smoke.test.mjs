@@ -158,6 +158,19 @@ async function run(name) {
       check(`${step.id} plays and finishes with motion on`, await settled(step.id));
     }
 
+    const [mid, end] = [STEPS[middle + 3], STEPS[middle + 4]];
+    await click('[data-next]');
+    await sleep(600);
+    await click('[data-choose="tmc2209"]');
+    check('switching the driver while a step plays lets it finish',
+      (await cdp.eval(`${ROOT}.dataset.playing`)) === 'true' && (await settled(mid.id)));
+    await click('[data-next]');
+    await sleep(400);
+    await click('[data-replay]');
+    await sleep(400);
+    await click('[data-prev]');
+    check('Next, Play again and Back in a hurry end on the right step', await settled(mid.id), `not on ${mid.id}, next to ${end.id}`);
+
     widest = Math.max(widest, await overflow());
     check('nothing overflows sideways', widest <= 0, `${widest} px too wide`);
     check('no console errors or failed requests', problems.length === 0, problems.join('\n       '));

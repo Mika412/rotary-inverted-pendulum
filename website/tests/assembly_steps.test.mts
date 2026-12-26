@@ -9,6 +9,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import GithubSlugger from 'github-slugger';
+import { makeBuild, type WireFile } from '../src/assembly/build.ts';
+import { Cables } from '../src/assembly/cables.ts';
 import { PARTS } from '../src/assembly/parts.ts';
 import { DRIVERS, STEPS } from '../src/assembly/steps.ts';
 import { textFor, type Text } from '../src/assembly/types.ts';
@@ -29,36 +31,57 @@ const json = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('ut
 const nodes: string[] = json.nodes.map((n: { name: string }) => n.name);
 const nodeSet = new Set(nodes);
 
-/** Model nodes a name in the steps stands for. The cable is drawn by the viewer. */
-function nodesFor(name: string): string[] {
-  if (name === 'loom' || name.startsWith('loom-')) return [];
-  if (name === 'driver' || name === 'solder-side') return DRIVERS.map((d) => `${name}-${d.id}`);
-  return [name];
-}
+const wires = JSON.parse(await fs.readFile(path.join(ASSETS, 'wires.json'), 'utf8')) as WireFile;
+const build = makeBuild(wires, 'drv8825');
+// Wires, heat shrink and solder are drawn by the viewer; the rest is in the model file.
+const drawn = [...Object.keys(wires.board), ...new Cables(build, wires).strands.map((s) => s.id), 'solder-side', 'feed'];
+for (const name of drawn) nodeSet.add(name);
+
+/** Model nodes a name in the steps stands for. */
+const nodesFor = (name: string) => (name === 'driver' ? DRIVERS.map((d) => `driver-${d.id}`) : [name]);
 const missing = (where: string, names: readonly string[]) =>
   names.flatMap(nodesFor).filter((n) => !nodeSet.has(n)).map((n) => `${where}: ${n}`);
 
 check('step ids are unique', STEPS.map((s) => s.id).filter((id, i, all) => all.indexOf(id) !== i));
 
 const pieces: string[] = [];
-const arrivals: string[] = [];
 const rows = STEPS.flatMap((s) =>
   DRIVERS.flatMap((d) => (s.wires?.(d.id) ?? []).map((row) => ({ step: s.id, row })))
 );
-for (const step of STEPS) {
-  const { on, arrive = [], cut } = step.shot;
-  pieces.push(...missing(`${step.id} on`, on), ...missing(`${step.id} cut`, cut?.parts ?? []));
-  for (const entry of arrive) {
-    pieces.push(...missing(`${step.id} arrive`, entry.parts));
-    arrivals.push(...entry.parts.filter((p) => !on.includes(p)).map((p) => `${step.id}: ${p}`));
-  }
-}
+for (const step of STEPS) pieces.push(...missing(`${step.id} labels`, (step.labels ?? []).flatMap((l) => (l.on ? [l.on] : []))));
 for (const { step, row } of rows) pieces.push(...missing(`${step} wires`, row.parts));
 for (const [key, part] of Object.entries(PARTS)) pieces.push(...missing(`PARTS.${key}`, part.pieces));
 check('every piece named in steps and parts is in the model', pieces);
-check('every arriving piece is on the stage', arrivals);
 
-const owners = nodes.map((node) => ({
+// What a step says it takes from the bench has to be what is put on in it.
+const order: string[] = [];
+for (const { id } of DRIVERS) {
+  const spans = makeBuild(wires, id).time.spans.map((s) => s.id);
+  if (spans.join() !== STEPS.map((s) => s.id).join()) order.push(`${id}: ${spans.join(' ')}`);
+}
+check('the words and the moves have the same steps in the same order', order);
+const BEFORE: [string, string, string][] = [
+  ['encoder-cable', 'nano', 'the Nano covers the holes of the encoder cable'],
+  ['ground-leads', 'nano', 'the Nano covers the holes of the ground leads'],
+  ['underside', 'board-in', 'the underside cannot be reached in the box'],
+  ['board-in', 'jack', 'the board goes in before anything is on the back panel'],
+  ['board-in', 'switch', 'the board goes in before anything is on the back panel'],
+  ['jack', 'ground', 'there is nothing to solder to yet'],
+  ['switch', 'power', 'there is nothing to push the spades onto yet'],
+  ['power', 'current', 'the current is set with the power on'],
+  ['current', 'motor-cable', 'the current is set before the motor is connected'],
+  ['motor-cable', 'motor-in', 'the motor covers the board'],
+  ['motor-in', 'lid', 'the lid closes over the motor'],
+  ['lid', 'sensor', 'the cable comes up through the lid before the encoder is on it'],
+  ['sensor', 'arm-cable', 'the cable is pressed in with the encoder in place'],
+  ['arm-cable', 'arm-on', 'the groove is on the underside of the arm'],
+  ['bearing', 'pendulum', 'the pendulum hangs in the bearing'],
+  ['magnet', 'pendulum', 'the magnet cannot be reached once the pendulum hangs'],
+];
+const place = (id: string) => STEPS.findIndex((s) => s.id === id);
+check('the order can be done by hand', BEFORE.filter(([a, b]) => place(a) < 0 || place(a) >= place(b)).map(([a, b, why]) => `${a} has to come before ${b}: ${why}`));
+
+const owners = [...nodeSet].map((node) => ({
   node,
   parts: Object.keys(PARTS).filter((key) => PARTS[key].pieces.includes(node)),
 }));
@@ -99,6 +122,9 @@ const DRIVER_LOGIC = {
   drv8825: ['EN', 'M0', 'M1', 'M2', 'RESET', 'SLEEP', 'STEP', 'DIR'],
   tmc2209: ['EN', 'MS1', 'MS2', 'UART_TX', 'UART_RX', 'CLK', 'STEP', 'DIR'],
 };
+// The switch is on, so both its contacts are the supply.
+const TERMINAL: Record<string, string> = { Jack: 'supply -', 'Jack centre': 'supply +', Switch: 'supply +' };
+const ENCODER = { VCC: 1, GND: 1, SCL: 1, SDA: 1 };
 const wiring: string[] = [];
 for (const { id } of DRIVERS) {
   const net = new Map<string, string>();
@@ -108,9 +134,8 @@ for (const { id } of DRIVERS) {
     for (const r of step.wires?.(id) ?? []) {
       for (const run of r.runs ?? []) for (const h of run) join(run[0], h);
       if (r.runs) continue;
-      const to = r.to === 'Board' || r.to === 'Switch' ? null : `${step.id === 'encoder-cable' || step.id === 'arm-cable' ? 'encoder ' : ''}${r.to}`;
-      const from = r.from === 'Switch' ? 'supply +' : r.from === 'Jack' ? 'supply -' : r.from;
-      if (to && !from.startsWith('Jack ')) join(from, to);
+      const at = (end: string) => TERMINAL[end] ?? (end in ENCODER ? `encoder ${end}` : end);
+      join(at(r.from), at(r.to));
     }
   }
   const logic = Object.fromEntries(DRIVER_LOGIC[id].map((p, i) => [p, row('EFGHIJKL', 9)[i]]));

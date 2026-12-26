@@ -1,27 +1,37 @@
 /**
- * The 3D stage: loads the rig, plays the steps, draws the picture.
+ * The 3D stage: one workbench, one lamp, one camera.
  *
- * `motion.ts` says where everything is, `look.ts` what it is made of. This file
- * owns the camera, the pointer, the lights and the frame loop. While anything
- * moves it draws one frame at a time; once still, it averages slightly shifted
- * frames into a clean picture and then stops, so an idle page costs nothing.
+ * `build.ts` says where every part is at every moment, `cables.ts` how the wires
+ * hang, `look.ts` what things are made of. This file moves time forwards or
+ * backwards, owns the camera and the pointer, and draws. The two shadow pictures
+ * are drawn again only when something has moved. Once all is still, slightly
+ * shifted frames are averaged into a clean picture and drawing stops, so an idle
+ * page costs nothing.
  */
 import {
-  Color,
+  BufferAttribute,
+  BufferGeometry,
+  CylinderGeometry,
+  DataTexture,
   DirectionalLight,
   FloatType,
   HalfFloatType,
+  InstancedMesh,
+  LatheGeometry,
   LinearFilter,
+  LinearMipmapLinearFilter,
   Matrix4,
   Mesh,
+  NearestFilter,
   Object3D,
   OrthographicCamera,
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  Quaternion,
   Raycaster,
-  RingGeometry,
-  Scene as Scene3,
+  RGBAFormat,
+  Scene,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -31,13 +41,14 @@ import {
 } from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import rig from './rig.json';
-import { averageMaterial, backdrop, backdropLight, finalMaterial, Look, pieceUniforms, stageUniforms, studio, type PieceUniforms } from './look.ts';
-import { LoomWire, type LoomPose, type LoomPull } from './loom.ts';
-import { blend, plan, sceneAt, smooth, Toy, UNITS, type Scene } from './motion.ts';
+import { makeBuild, type Build, type Joint, type WireFile } from './build.ts';
+import { Cables } from './cables.ts';
+import { averageMaterial, backdrop, backdropLight, finalMaterial, heightMaterial, Look, pieceUniforms, stageUniforms, studio, wood, WOOD_MM, type PieceUniforms } from './look.ts';
 import { PART_OF } from './parts.ts';
 import { STEPS } from './steps.ts';
-import type { Driver, Label, Unit, View } from './types.ts';
+import { ease, v3, type View } from './timeline.ts';
+import { Toy } from './toy.ts';
+import type { Driver, Label } from './types.ts';
 
 export interface StageOptions {
   /** Site base path, with a trailing slash. */
@@ -53,85 +64,103 @@ export interface StageOptions {
   onProgress(done: number): void;
 }
 
-interface Piece {
-  id: string;
-  /** Name used in steps.ts: `driver` for whichever driver is chosen. */
-  key: string;
-  driver: Driver | null;
-  unit: Unit | null;
-  node: Object3D;
-  home: Matrix4;
-  u: PieceUniforms;
-  ends: [Unit | null, Unit | null] | null;
-}
+interface Piece { id: string; node: Object3D; home: Matrix4; u: PieceUniforms }
+interface Skin { mesh: Mesh; full: Material; height: Material }
 
 const RAD = Math.PI / 180;
 const FOV = 24;
 const SHELL = ['base', 'lid', 'arm'];
 const FEET = ['foot-1', 'foot-2', 'foot-3', 'foot-4'];
-const BLEND_S = 0.8;
-const SAMPLES = { high: 96, low: 48, plain: 2 };
+const SAMPLES = { high: 40, low: 24, plain: 1 };
+const LAMP = new Vector3(-0.42, -0.46, 0.86).normalize();
 
-const UNIT_OF: Record<string, Unit> = {};
-const assign = (unit: Unit, ids: string[]) => ids.forEach((id) => (UNIT_OF[id] = unit));
-assign('board', ['protoboard', 'nano-socket-a', 'nano-socket-d', 'driver-socket-motor', 'driver-socket-logic', 'header-coil', 'cap-electrolytic', 'cap-ceramic', 'nano', 'driver-drv8825', 'driver-tmc2209',
-  'solder-side-drv8825', 'solder-side-tmc2209', 'coil-plug', ...rig.wires.map((w) => w.id)]);
-assign('lid', ['lid']);
-assign('motor', ['bracket', 'motor', 'motor-shaft', 'motor-heatsink', 'motor-plug']);
-assign('arm', ['arm', 'bearing', 'as5600', 'encoder-socket-power', 'encoder-socket-i2c']);
-assign('pendulum', ['pendulum', 'coin', 'magnet']);
-
-/** Low-discrepancy sequence, so that few samples already cover the lights evenly. */
+const smooth = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+/** Low-discrepancy sequence, so that few samples already cover the lamp evenly. */
 const halton = (i: number, base: number) => {
   let f = 1, r = 0;
   for (let n = i; n > 0; n = Math.floor(n / base)) { f /= base; r += f * (n % base); }
   return r;
 };
+/** From one view to another: over the short side, pulling back a little when they are far apart. */
+function between(a: View, b: View, k: number): View {
+  if (k >= 1) return b;
+  let turn = (b.yaw - a.yaw) % 360;
+  if (turn > 180) turn -= 360;
+  if (turn < -180) turn += 360;
+  const far = Math.min(1, Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1], a.at[2] - b.at[2]) / 260 + Math.abs(turn) / 300);
+  return {
+    yaw: a.yaw + turn * k, pitch: mix(a.pitch, b.pitch, k),
+    at: [mix(a.at[0], b.at[0], k), mix(a.at[1], b.at[1], k), mix(a.at[2], b.at[2], k)],
+    size: Math.exp(mix(Math.log(a.size), Math.log(b.size), k)) * (1 + 0.3 * far * Math.sin(Math.PI * k)),
+  };
+}
 
 export class Stage {
-  /** True while a step is playing. */
-
   private readonly canvas: HTMLCanvasElement;
   private readonly opts: StageOptions;
   private readonly gl: WebGLRenderer;
-  private readonly world = new Scene3();
+  private readonly world = new Scene();
   private readonly cam = new PerspectiveCamera(FOV, 1, 20, 5000);
   private readonly look: Look;
   private readonly pieces = new Map<string, Piece>();
-  private readonly looms: { piece: Piece; wire: LoomWire }[] = [];
-  private readonly key = new DirectionalLight(0xffffff, 1);
-  private readonly dome: DirectionalLight[] = [];
-  private readonly floor: Mesh;
+  private readonly skins: Skin[] = [];
+  private readonly strands = new Map<string, { u: PieceUniforms; mesh: Mesh }[]>();
+  private readonly lamp = new DirectionalLight(0xffffff, 1);
+  private readonly back = backdrop();
+  private readonly bench: Mesh;
   private readonly low: boolean;
-  private readonly unitM: Record<Unit, Matrix4> = { board: new Matrix4(), motor: new Matrix4(), lid: new Matrix4(), arm: new Matrix4(), pendulum: new Matrix4() };
+  private readonly plain: boolean;
+
+  private build!: Build;
+  private file!: WireFile;
+  private cables!: Cables;
+  private rest: Record<string, Record<string, number[]>> = {};
+  private table!: DataTexture;
+  private beads!: { domes: InstancedMesh; bars: InstancedMesh; list: Joint[] };
 
   private driver: Driver;
   private theme: 'light' | 'dark';
   private step = 0;
-  private live: Scene = sceneAt(0, 1e3);
-  private view: View = { ...STEPS[0].shot.view };
-  private goal: View = this.view;
+  private time = 0;
+  /** `to` and `rate` ask the timeline each time, because the other driver has another one. */
+  private play: { to(): number; rate(): number; done(): void; back: boolean } | null = null;
+  /** Seconds that wires still get to come to rest. */
+  private settling = 0;
+  private toy: Toy | null = null;
+  /** How far the arm and the pendulum are turned by it, and their way back when it is over. */
+  private turned = { arm: 0, swing: 0 };
+  private fold: { arm: number; swing: number; t: number } | null = null;
+  private view: View = { yaw: 0, pitch: 40, at: [0, 0, 0], size: 100 };
+  /** The camera was turned by hand and stays where it is until the next step. */
+  private own = false;
+  private join: { from: View; t: number; time: number } | null = null;
   private inset = { top: 0, right: 0, bottom: 0, left: 0 };
   private inside = false;
   private lit: ReadonlySet<string> | null = null;
-  private toy: Toy | null = null;
-
-  private animate: ((dt: number) => boolean) | null = null;
-  private overtake: (() => void) | null = null;
-  private cameraMove: ((dt: number) => boolean) | null = null;
 
   private raf = 0;
   private last = 0;
   private still = 0;
+  private stirred = true;
+  private lampAt = '';
+  private skyAt = '';
   private ready = false;
   private gone = false;
-  private slow = 0;
-  private readonly plain: boolean;
+  private seen = true;
+  private readonly watch: IntersectionObserver;
+  private beat = 16;
+  private late = 0;
+  /** Pixels while moving, as a share of those at rest. */
+  private scale = 0.8;
   private room?: WebGLRenderTarget;
-  private motionScale = 1;
+  private planks?: WebGLRenderTarget;
   private moving!: WebGLRenderTarget;
   private frame!: WebGLRenderTarget;
+  private hint!: WebGLRenderTarget;
   private sum!: [WebGLRenderTarget, WebGLRenderTarget];
+  private readonly sky: WebGLRenderTarget;
+  private readonly skyCam = new OrthographicCamera(-1, 1, 1, -1, 1, 900);
   private readonly quad: Mesh;
   private readonly quadCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly final: ShaderMaterial = finalMaterial();
@@ -146,34 +175,33 @@ export class Stage {
     this.theme = opts.theme;
     this.low = matchMedia('(pointer: coarse)').matches || (navigator.hardwareConcurrency ?? 8) <= 4;
 
-    this.gl = new WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
-    this.gl.setPixelRatio(1);
-    this.gl.shadowMap.enabled = true;
-    this.gl.shadowMap.type = PCFShadowMap;
-    this.gl.info.autoReset = false;
+    const gl = (this.gl = new WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' }));
+    gl.setPixelRatio(1);
+    gl.shadowMap.enabled = true;
+    gl.shadowMap.type = PCFShadowMap;
+    gl.shadowMap.autoUpdate = false;
+    gl.info.autoReset = false;
+    // No graphics card, as in a virtual machine or a test run: keep the guide usable at a small size.
+    const info = gl.getContext().getExtension('WEBGL_debug_renderer_info');
+    this.plain = Boolean(info) && /swiftshader|llvmpipe|softpipe|basic render/i.test(String(gl.getContext().getParameter(info!.UNMASKED_RENDERER_WEBGL)));
 
-    this.cam.up.set(0, 0, 1);
-    this.world.add(backdrop());
-    this.floor = new Mesh(new RingGeometry(0, 900, 96, 1));
-    const fu = pieceUniforms();
-    // No graphics card, as in a virtual machine or a test run: keep the guide usable, without the studio light.
-    const info = this.gl.getContext().getExtension('WEBGL_debug_renderer_info');
-    this.plain = Boolean(info) && /swiftshader|llvmpipe|softpipe|basic render/i.test(String(this.gl.getContext().getParameter(info!.UNMASKED_RENDERER_WEBGL)));
-    this.look = new Look(`${opts.base}assembly/`, this.low ? 4 : 8, !this.plain);
-    this.floor.material = this.look.floor(fu, 150, 420);
-    this.floor.receiveShadow = true;
-    this.world.add(this.floor);
+    this.look = new Look(`${opts.base}assembly/`, this.low ? 4 : 8);
+    this.world.add(this.back);
+    this.bench = new Mesh(new PlaneGeometry(2 * stageUniforms.uFar.value + 200, 2 * stageUniforms.uFar.value + 200));
+    this.bench.receiveShadow = true;
+    this.world.add(this.bench);
 
-    const size = this.plain ? 512 : this.low ? 1024 : 2048;
-    for (const l of [this.key, ...Array.from({ length: this.plain ? 1 : this.low ? 2 : 3 }, () => new DirectionalLight(0xffffff, 1))]) {
-      l.castShadow = !this.plain || l === this.key;
-      l.shadow.mapSize.set(size, size);
-      l.shadow.bias = -0.0006;
-      l.shadow.normalBias = 0.12;
-      l.shadow.radius = 1.5;
-      if (l !== this.key) this.dome.push(l);
-      this.world.add(l, l.target);
-    }
+    const l = this.lamp;
+    l.castShadow = true;
+    l.shadow.mapSize.setScalar(this.plain ? 512 : this.low ? 1024 : 2048);
+    l.shadow.bias = -0.0006;
+    l.shadow.normalBias = 0.1;
+    this.world.add(l, l.target);
+
+    const linear = gl.extensions.has('EXT_color_buffer_float') && gl.extensions.has('OES_texture_float_linear') && gl.extensions.has('EXT_float_blend');
+    const n = this.plain ? 256 : this.low ? 512 : 1024;
+    this.sky = new WebGLRenderTarget(n, n, { type: linear ? FloatType : HalfFloatType, format: RGBAFormat, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter });
+    stageUniforms.uSky.value = this.sky.texture;
 
     this.quad = new Mesh(new PlaneGeometry(2, 2), this.final);
     this.quad.frustumCulled = false;
@@ -182,56 +210,49 @@ export class Stage {
     this.resize();
     this.resizer = new ResizeObserver(() => { this.resize(); this.wake(); });
     this.resizer.observe(canvas);
+    this.watch = new IntersectionObserver((e) => { this.seen = e[e.length - 1].isIntersecting; if (this.seen) this.wake(); });
+    this.watch.observe(canvas);
   }
 
   async load(): Promise<void> {
     const { base } = this.opts;
     const draco = new DRACOLoader().setDecoderPath(`${base}draco/`);
     const loader = new GLTFLoader().setDRACOLoader(draco);
-    const [gltf, loom] = await Promise.all([
-      loader.loadAsync(`${base}assembly/rig.glb`, (e) => this.opts.onProgress(0.85 * Math.min(1, e.loaded / (e.total || 1.6e6)))),
-      fetch(`${base}assembly/loom.json`).then((r) => {
-        if (!r.ok) throw new Error('assembly: loom.json did not load');
-        return r.json() as Promise<Record<LoomPose, number[][]>>;
-      }),
+    const json = async <T,>(name: string): Promise<T> => {
+      const r = await fetch(`${base}assembly/${name}.json`);
+      if (!r.ok) throw new Error(`assembly: ${name}.json did not load`);
+      return r.json() as Promise<T>;
+    };
+    const [gltf, file, rest] = await Promise.all([
+      loader.loadAsync(`${base}assembly/rig.glb`, (e) => this.opts.onProgress(0.85 * Math.min(1, e.loaded / (e.total || 1.4e6)))),
+      json<WireFile>('wires'),
+      json<Record<string, Record<string, number[]>>>('rest'),
     ]);
     draco.dispose();
+    this.file = file;
+    this.rest = rest;
+    this.build = makeBuild(file, this.driver);
+    this.cables = new Cables(this.build, file);
+
     const scale = new Matrix4().makeScale(1000, 1000, 1000);
     for (const node of [...gltf.scene.children]) {
       node.updateMatrix();
-      const id = node.name;
-      const cable = (rig.cables as Record<string, { start: Unit | null; end: Unit | null; lets: number[]; takes: number[] }>)[id];
-      const wire = cable !== undefined || rig.wires.some((w) => w.id === id);
-      const u = pieceUniforms();
-      if (cable) {
-        u.uLets.value.set(cable.lets[0], cable.lets[1]);
-        u.uTakes.value.set(cable.takes[0], cable.takes[1]);
-        if (!cable.start) u.uLets.value.set(-2, -1);
-        if (!cable.end) u.uTakes.value.set(2, 3);
-      } else if (wire) {
-        u.uLets.value.set(-2, -1);
-        u.uTakes.value.set(2, 3);
-      }
-      this.add(id, node, scale.clone().multiply(node.matrix), u, wire, cable ? [cable.start, cable.end] : null);
+      this.add(node.name, node, scale.clone().multiply(node.matrix));
     }
-    const names = rig.loom.wires, covers = rig.loom.covers as Record<string, string>;
-    names.forEach((n, i) => {
-      const poses = Object.fromEntries(Object.entries(loom).map(([k, w]) => [k, Float32Array.from(w[i], (v) => v / 100)])) as Record<LoomPose, Float32Array>;
-      const w = new LoomWire(poses, rig.loom.radius);
-      const u = pieceUniforms();
-      u.uLets.value.set(-2, -1);
-      u.uTakes.value.set(2, 3);
-      const mesh = new Mesh(w.geometry, [this.look.material(covers[n], u, true, false), this.look.material('tin', u, true, false)]);
-      const id = `loom-${n}`;
-      this.add(id, mesh, new Matrix4(), u, true, null);
-      this.looms.push({ piece: this.pieces.get(id)!, wire: w });
-    });
+    const stick = new Mesh(new CylinderGeometry(0.45, 0.45, 62, 10).rotateX(Math.PI / 2).translate(0, 0, 31));
+    stick.material = this.named('solder');
+    this.add('feed', stick, new Matrix4());
+    this.wires();
+    this.solder();
+    this.floor();
+    const uv = this.bench.geometry.getAttribute('uv'), p = this.bench.geometry.getAttribute('position');
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) / WOOD_MM + 0.37, p.getY(i) / (WOOD_MM / 2) + 0.21);
     this.opts.onProgress(0.92);
     await this.look.ready();
     this.light();
-    this.apply(this.live);
-    this.lights(-1);
-    this.placeCamera(0, 0);
+    this.jump(this.build.time.spans[0].t1, STEPS[0].id);
+    this.place();
+    this.shade(-1);
     this.gl.setRenderTarget(this.moving);                   // programs differ between a target and the screen
     await this.gl.compileAsync(this.world, this.cam);
     this.opts.onProgress(1);
@@ -239,128 +260,265 @@ export class Stage {
     this.wake();
   }
 
-  private add(id: string, node: Object3D, home: Matrix4, u: PieceUniforms, cable: boolean, ends: Piece['ends']): void {
-    const driver = id.endsWith('-drv8825') ? 'drv8825' : id.endsWith('-tmc2209') ? 'tmc2209' : null;
-    const key = driver ? id.replace(`-${driver}`, '') : id.startsWith('loom-') ? 'loom' : id;
-    const canCut = [...SHELL, ...FEET, 'bearing', 'pendulum'].includes(id);
-    const depth = this.look.shadow(u, cable, SHELL.includes(id) ? 0.42 : 0);
+  /** The bench top is painted on the graphics card, so it is lost with the context. */
+  private floor(): void {
+    this.planks?.dispose();
+    if (this.planks) (this.bench.material as Material).dispose();
+    this.planks = wood(this.gl, !this.low);
+    this.bench.material = this.look.bench(pieceUniforms(), this.planks.texture);
+  }
+
+  /** A bare material that only carries the name of the real one. */
+  private named(name: string): Material {
+    const m = new Mesh().material as Material;
+    m.name = name;
+    return m;
+  }
+
+  private add(id: string, node: Object3D, home: Matrix4): void {
+    const u = pieceUniforms(), cut = [...SHELL, ...FEET, 'bearing', 'pendulum'].includes(id), depth = this.look.shadow(u, false), height = heightMaterial(u, false);
     node.traverse((o) => {
       const m = o as Mesh;
       if (!m.isMesh) return;
-      if (!id.startsWith('loom-')) {
-        const old = m.material as Material;
-        m.material = this.look.material(old.name, u, cable, canCut);
-        old.dispose();
-      }
-      m.castShadow = (m.material as Material).name !== 'sleeve_clear';
+      const old = m.material as Material;
+      m.material = this.look.material(old.name, u, false, cut);
+      old.dispose();
+      m.castShadow = m.material.name !== 'sleeve_clear';
       m.receiveShadow = true;
       m.customDepthMaterial = depth;
-      m.frustumCulled = false;
       m.userData.piece = id;
+      if (m.castShadow) this.skins.push({ mesh: m, full: m.material, height });
+      else m.userData.clear = true;
     });
     node.matrixAutoUpdate = false;
-    node.matrix.copy(home);
     this.world.add(node);
-    this.pieces.set(id, { id, key, driver, unit: UNIT_OF[id] ?? null, node, home, u, ends });
+    this.pieces.set(id, { id, node, home, u });
   }
 
-  // --- steps -----------------------------------------------------------------
+  /** Every wire is the same tube, bent on the graphics card along its row in a table of centre lines. */
+  private wires(): void {
+    const list = this.cables.strands, width = Math.max(...list.map((s) => s.n));
+    this.table = new DataTexture(new Float32Array(4 * width * list.length * 2), width, list.length * 2, RGBAFormat, FloatType);
+    this.table.minFilter = this.table.magFilter = NearestFilter;
+    stageUniforms.uTube.value = this.table;
+    const tubes = new Map<string, BufferGeometry>();
+    const tube = (n: number, k: number) => {
+      const had = tubes.get(`${n},${k}`);
+      if (had) return had;
+      const p = new Float32Array(3 * (n + 2) * (k + 1)), index: number[] = [];
+      for (let i = 0; i < n + 2; i++) for (let j = 0; j <= k; j++) p.set([i, Math.cos((2 * Math.PI * j) / k), Math.sin((2 * Math.PI * j) / k)], 3 * (i * (k + 1) + j));
+      for (let i = 0; i < n + 1; i++) for (let j = 0; j < k; j++) { const a = i * (k + 1) + j, b = a + k + 1; index.push(a, a + 1, b, b, a + 1, b + 1); }
+      const g = new BufferGeometry();
+      g.setAttribute('position', new BufferAttribute(p, 3));
+      g.setAttribute('normal', new BufferAttribute(p, 3));
+      g.setIndex(index);
+      tubes.set(`${n},${k}`, g);
+      return g;
+    };
+    list.forEach((s, row) => {
+      const u = pieceUniforms(), thick = s.at[3] > 0.9;
+      u.uRow.value.set(row, s.n, s.ends[0], s.ends[1]);
+      const mesh = new Mesh(tube(s.n, this.low ? 8 : thick ? 18 : 12), this.look.material(s.cover, u, true));
+      mesh.customDepthMaterial = this.look.shadow(u, true);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.userData.piece = s.id;
+      this.world.add(mesh);
+      this.skins.push({ mesh, full: mesh.material as Material, height: heightMaterial(u, true) });
+      const of = this.strands.get(s.id) ?? [];
+      of.push({ u, mesh });
+      this.strands.set(s.id, of);
+    });
+  }
+
+  /** Solder joints: domes over the holes, bars between them. They grow as the iron reaches them. */
+  private solder(): void {
+    if (this.beads) for (const m of [this.beads.domes, this.beads.bars]) { this.world.remove(m); m.geometry.dispose(); (m.material as Material).dispose(); m.dispose(); }
+    const list = this.build.joints;
+    const dome = new LatheGeometry([[1, 0], [0.95, 0.14], [0.76, 0.45], [0.54, 0.78], [0.3, 0.97], [0, 1.02]].map(([r, h]) => new Vector2(r, h)), 14).rotateX(Math.PI / 2);
+    const bar = new CylinderGeometry(1, 1, 1, 12, 1).rotateX(Math.PI / 2);
+    const make = (g: BufferGeometry, n: number) => {
+      const m = new InstancedMesh(g, this.look.material('solder', pieceUniforms()), Math.max(1, n));
+      m.castShadow = m.receiveShadow = true;
+      m.frustumCulled = false;
+      m.userData.piece = 'solder-side';
+      this.world.add(m);
+      return m;
+    };
+    this.beads = { domes: make(dome, list.filter((j) => !j.to).length), bars: make(bar, list.filter((j) => j.to).length), list };
+  }
+
+  /** Until then the box is empty and its walls have nothing to show. */
+  private get boxed(): number { return this.build.time.spans.find((x) => x.id === 'board-in')!.t0; }
+
+  // --- time --------------------------------------------------------------------
+
+  private span = (i: number) => this.build.time.spans.find((s) => s.id === STEPS[i].id)!;
+
+  /** Everything at rest at a moment, without playing up to it. */
+  private jump(t: number, id: string): void {
+    this.time = t;
+    this.cables.reset(t, this.rest[id]);
+    this.settling = 0.3;
+    this.stirred = true;
+    this.view = this.track(t);
+    this.own = false;
+    this.join = null;
+  }
+
+  /** Where the camera is meant to be at a moment. */
+  private track(t: number): View {
+    const all = this.build.time.shots;
+    let v = all[0].view;
+    for (let i = 1; i < all.length && all[i].t <= t; i++) {
+      const s = all[i], next = all[i + 1], from = v;
+      v = between(from, s.view, ease(s.time > 0 ? Math.min(next ? Math.max(next.t, s.t) : Infinity, t) - s.t > 0 ? (Math.min(next?.t ?? Infinity, t) - s.t) / s.time : 0 : 1));
+    }
+    return v;
+  }
 
   /** Play or jump to a step. Resolves when it is finished, or when another call overtakes it. */
   go(index: number, o: { animate: boolean }): Promise<void> {
-    const from = this.step, to = Math.max(0, Math.min(STEPS.length - 1, index));
-    this.overtake?.();
-    this.toy = null;
+    const from = this.step, to = Math.max(0, Math.min(STEPS.length - 1, index)), end = this.span(to).t1;
+    this.play?.done();
+    this.stop();
     this.step = to;
-    this.goal = { ...STEPS[to].shot.view };
-    const total = plan(STEPS[to].shot).total;
     if (!o.animate || this.opts.reducedMotion) {
-      this.live = sceneAt(to, 1e3);
-      this.view = { ...this.goal };
-      this.cameraMove = null;
+      this.unfold();
+      this.jump(end, STEPS[to].id);
+      this.begin();
       this.wake();
       return new Promise((done) => requestAnimationFrame(() => done()));
     }
-    // One step back plays the step in reverse first.
-    const undo = to === from - 1 ? Math.min(plan(STEPS[from].shot).total, 6) : 0;
-    const undoFrom = plan(STEPS[from].shot).total;
-    const speed = undo ? undo / Math.min(1.5, Math.max(0.5, undo * 0.45)) : 1;
-    const back = to < from;
-    let t = 0;
-    let start: Scene | null = null;
-    const target = sceneAt(to, back ? 1e3 : 0);
-    if (!undo) this.moveCamera(this.goal, 1.1);
-    return new Promise((done) => {
-      const finish = () => {
-        this.animate = null;
-        this.overtake = null;
-        const play = STEPS[to].shot.play;
-        if (play && this.step === to) this.toy = new Toy(play);
-        done();
-      };
-      this.overtake = finish;
-      this.animate = (dt) => {
-        t += dt;
-        if (undo && t * speed < undo) {
-          this.live = sceneAt(from, undoFrom - t * speed);
-          return true;
-        }
-        const a = t - undo / speed;
-        if (!start) {
-          start = this.live;
-          if (undo) this.moveCamera(this.goal, 1.1);
-        }
-        if (a < BLEND_S) this.live = blend(start, target, a / BLEND_S);
-        else if (back) { this.live = target; finish(); return false; }
-        else if (a < BLEND_S + total) this.live = sceneAt(to, a - BLEND_S);
-        else { this.live = sceneAt(to, 1e3); finish(); return false; }
-        return true;
-      };
-      this.wake();
-    });
+    const back = end < this.time, start = this.span(to).t0, far = Math.abs(end - this.time);
+    // Forwards a step plays as it is done by hand. Backwards, and over several steps at once, time runs fast.
+    const quick = far / Math.min(2.6, 0.7 + far / 22);
+    const next = to === from + 1 || to === from, leap = back || !next || this.time < start - 0.05;
+    if (leap) this.cables.leadTo(null);
+    const rate = () => (back ? -quick : next ? (this.time < this.span(to).t0 - 0.05 ? 9 : this.cables.led ? 0 : 1) : Math.max(quick, 1));
+    return this.run(() => this.span(to).t1, rate, back, leap ? STEPS[to].id : undefined);
   }
 
   /** Play the current step again from its start. */
   replay(): Promise<void> {
-    const i = this.step, total = plan(STEPS[i].shot).total;
-    this.overtake?.();
-    this.toy = null;
-    const target = sceneAt(i, 0), start = this.live;
-    let t = 0;
-    this.goal = { ...STEPS[i].shot.view };
-    this.moveCamera(this.goal, 0.9);
-    if (this.opts.reducedMotion || (!total && !STEPS[i].shot.play)) {
-      this.live = sceneAt(i, 1e3);
-      this.wake();
-      return Promise.resolve();
-    }
+    const at = this.step, s = this.span(at), end = () => this.span(at).t1, before = () => (at > 0 ? this.span(at - 1).t1 : 0);
+    this.play?.done();
+    this.stop();
+    if (this.opts.reducedMotion) { this.unfold(); this.jump(s.t1, s.id); this.begin(); this.wake(); return Promise.resolve(); }
+    if (s.t1 - s.t0 < 0.01) return this.run(end, () => 9, false);
+    const quick = Math.max(2, (s.t1 - before()) / 0.9), turn = ++this.replays;
+    this.cables.leadTo(null);
+    return this.run(before, () => -quick, true, at > 0 ? STEPS[at - 1].id : undefined, false).then(() => {
+      if (turn !== this.replays || this.play || this.step !== at || this.gone) return;
+      return this.run(end, () => (this.cables.led ? 0 : 1), false);
+    });
+  }
+
+  private replays = 0;
+
+  /** `rest`: the step whose stored wires it ends in, where they cannot find the way by themselves. */
+  private run(to: () => number, rate: () => number, back: boolean, rest?: string, last = true): Promise<void> {
+    if (this.own || this.join) this.join = { from: this.view, t: 0, time: 0.9 };
+    this.own = false;
     return new Promise((done) => {
-      const finish = () => {
-        this.animate = null;
-        this.overtake = null;
-        const play = STEPS[i].shot.play;
-        if (play && this.step === i) this.toy = new Toy(play);
-        done();
-      };
-      this.overtake = finish;
-      this.animate = (dt) => {
-        t += dt;
-        if (t < 0.6) this.live = blend(start, target, t / 0.6);
-        else if (t < 0.6 + total) this.live = sceneAt(i, t - 0.6);
-        else { this.live = sceneAt(i, 1e3); finish(); return false; }
-        return true;
+      this.play = {
+        to, rate, back,
+        done: () => {
+          this.play = null;
+          this.settling = 1.4;
+          if (rest && this.time === to()) this.cables.leadTo(this.rest[rest]);
+          if (last) this.begin();
+          done();
+        },
       };
       this.wake();
     });
   }
 
+  /** The finished machine moves in some steps. */
+  private begin(): void {
+    const kind = STEPS[this.step].play;
+    this.toy = kind && !this.opts.reducedMotion ? new Toy(kind) : null;
+  }
+  /** Put an end to that. The arm and the pendulum go back the way a hand would bring them. */
+  private stop(): void {
+    this.toy = null;
+    this.stirred = true;
+    const { arm, swing } = this.turned;
+    if (!this.fold && (arm || swing)) this.fold = { arm, swing: Math.atan2(Math.sin(swing), Math.cos(swing)), t: 0 };
+  }
+  private unfold(): void {
+    this.fold = null;
+    this.pose(0, 0);
+  }
+  private pose(arm: number, swing: number): void {
+    this.turned = { arm, swing };
+    const x = this.build.time.extra;
+    x.clear();
+    if (!arm && !swing) return;
+    const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), swing), c = new Vector3(0, 0, 89);
+    x.set('motor-shaft', { p: new Vector3(), q: new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), arm) });
+    x.set('pendulum', { q, p: c.clone().sub(c.clone().applyQuaternion(q)) });
+  }
+
+  /** Time goes on by dt seconds. True while anything moves. */
+  private advance(dt: number): boolean {
+    let moving = false;
+    const p = this.play;
+    if (p) {
+      moving = true;
+      const by = p.rate() * dt;
+      const to = p.to();
+      this.time = p.back ? Math.max(to, this.time + by) : Math.min(to, this.time + by);
+      if (this.time === to) p.done();
+    }
+    const f = this.fold;
+    if (f) {
+      f.t += dt / 0.8;
+      const k = 1 - ease(f.t);
+      if (f.t >= 1) this.unfold();
+      else this.pose(f.arm * k, f.swing * k);
+      moving = true;
+    } else if (this.toy) {
+      if (!this.toy.done) {
+        this.toy.step(dt);
+        this.pose(this.toy.arm, this.toy.swing);
+        moving = true;
+        this.settling = 0.8;
+      } else if (!this.toy.holds) this.toy = null;
+    }
+    if (this.cables.led) moving = true;
+    if (this.settling > -3) {                                 // a wire that still swings gets a little longer
+      this.settling -= dt;
+      moving = moving || this.cables.speed > 4;
+    }
+    if (moving || this.stirred) {
+      this.cables.step(this.time, Math.max(1 / 240, dt));
+      this.stirred = true;
+    }
+    return moving;
+  }
+
   /** Bring the camera back to the step's own view. */
   resetView(): void {
-    this.moveCamera(this.goal, 0.8);
+    this.join = { from: this.view, t: 0, time: 0.8 };
+    this.own = false;
+    this.wake();
   }
 
   setDriver(d: Driver): void {
+    if (d === this.driver) return;
     this.driver = d;
+    if (!this.build) return;
+    const old = this.build.time.spans.find((s) => this.time <= s.t1 + 1e-6)!, k = old.t1 > old.t0 ? (this.time - old.t0) / (old.t1 - old.t0) : 1;
+    this.build = makeBuild(this.file, d);
+    this.cables.setBuild(this.build);
+    this.pose(this.turned.arm, this.turned.swing);
+    const now = this.build.time.spans.find((s) => s.id === old.id)!;
+    this.time = now.t0 + k * (now.t1 - now.t0);
+    this.solder();
+    this.stirred = true;
+    this.settling = 0.3;
     this.wake();
   }
 
@@ -371,9 +529,12 @@ export class Stage {
     this.final.uniforms.exposure.value = e;
     stageUniforms.uBgIn.value.copy(backdropLight(t === 'dark' ? '#4a525c' : '#fbfcfd', e));
     stageUniforms.uBgOut.value.copy(backdropLight(t === 'dark' ? '#1c2026' : '#dce2e8', e));
-    if (changed && this.ready) {
-      this.light();
-    }
+    const k = t === 'dark' ? 0.36 : 0.62;
+    stageUniforms.uAmbient.value.set('#eef4ff').multiplyScalar(k);
+    stageUniforms.uFloorLight.value.set('#d9b184').multiplyScalar(k * 0.62);
+    this.lamp.color.set('#fff1e0');
+    this.lamp.intensity = Math.PI * (t === 'dark' ? 0.86 : 0.98);
+    if (changed && this.ready) this.light();
     this.wake();
   }
   /** Reflections. Also after a lost context, which takes the drawn picture of the studio with it. */
@@ -382,12 +543,12 @@ export class Stage {
     this.room = studio(this.gl, this.theme === 'dark');
     this.world.environment = this.room.texture;
   }
-
-  private exposure = () => (this.theme === 'dark' ? 0.92 : 1.02);
+  private exposure = () => (this.theme === 'dark' ? 0.9 : 1);
 
   /** Slice the box open to look inside. */
   setInside(on: boolean): void {
     this.inside = on;
+    this.stirred = true;
     this.wake();
   }
 
@@ -404,101 +565,72 @@ export class Stage {
   }
 
   /** Where a label's point is on the canvas now, CSS px. */
-  project(l: Pick<Label, 'at' | 'unit'>): { x: number; y: number; visible: boolean } {
-    const p = new Vector3(...l.at);
-    if (l.unit) p.applyMatrix4(this.unitM[l.unit]);
-    p.project(this.cam);
+  project(l: Pick<Label, 'at' | 'on'>): { x: number; y: number; visible: boolean } {
+    const o = this.cables.pose(l.on ?? 'base', this.time), p = v3(l.at).applyQuaternion(o.q).add(o.p).project(this.cam);
     return { x: ((p.x + 1) / 2) * this.canvas.clientWidth, y: ((1 - p.y) / 2) * this.canvas.clientHeight, visible: p.z < 1 };
   }
 
-  // --- placing ---------------------------------------------------------------
+  // --- placing -------------------------------------------------------------------
 
-  private apply(s: Scene): void {
-    const M = this.unitM, T = new Matrix4(), R = new Matrix4();
-    for (const u of UNITS) M[u].makeTranslation(...s.lift[u]);
-    const turn = this.toy?.arm ?? 0, swing = this.toy?.swing ?? 0;
-    M.arm.multiply(R.makeRotationZ(turn));
-    T.makeTranslation(...s.lift.pendulum);
-    M.pendulum.copy(M.arm).multiply(T);
-    if (swing) M.pendulum.multiply(T.makeTranslation(0, 0, 89)).multiply(R.makeRotationY(swing)).multiply(T.makeTranslation(0, 0, -89));
-
-    const cut = this.cut(s);
+  /** Parts, wires and solder to where they are now. */
+  private place(): void {
+    const t = this.time, T = this.build.time, M = new Matrix4(), one = new Vector3(1, 1, 1);
     for (const p of this.pieces.values()) {
-      const right = !p.driver || p.driver === this.driver;
-      const loom = p.key === 'loom';
-      const fade = !right ? 0 : loom ? s.loom.fade : (s.fade[p.key] ?? 0);
-      p.node.visible = fade > 0.002 && (s.drawn[p.key] ?? 1) > 0;
-      if (!p.node.visible) continue;
-      p.u.uFade.value = fade;
-      p.u.uReveal.value = s.drawn[p.key] ?? 1;
-      const at = s.shift[p.key];
-      if (!p.ends && !loom) {
-        const m = p.node.matrix;
-        m.identity();
-        if (p.unit) m.copy(M[p.unit]);
-        if (at) m.multiply(T.makeTranslation(...at));
-        m.multiply(p.home);
-        p.node.matrixWorldNeedsUpdate = true;
-      }
-      if (p.ends) {
-        if (p.ends[0]) p.u.uMoveA.value.copy(M[p.ends[0]]);
-        if (p.ends[1]) p.u.uMoveB.value.copy(M[p.ends[1]]);
-      }
-      const isCut = cut && cut.parts.includes(p.id);
-      p.u.uCutOn.value = isCut ? 1 : 0;
-      if (isCut) p.u.uCut.value.set(cut.n[0], cut.n[1], cut.n[2], cut.at + (1 - smooth(cut.k)) * 90);
+      const o = this.cables.pose(p.id, t);
+      p.node.matrix.compose(o.p, o.q, one).multiply(p.home);
+      p.node.matrixWorldNeedsUpdate = true;
+      if (p.id.startsWith('driver-') && !p.id.startsWith('driver-socket')) p.node.visible = p.id.endsWith(this.driver);
     }
-    if (s.loom.fade > 0 && s.loom.to !== 'none') {
-      const v = (u: Unit) => new Vector3(...s.lift[u]);
-      const pull: LoomPull = { board: v('board'), lid: v('lid'), arm: v('arm'), turn };
-      for (const { wire } of this.looms) wire.update(s.loom.from as LoomPose, s.loom.to as LoomPose, s.loom.mix, pull);
+    this.cables.draw(t);
+    const w = this.table.image.width, d = this.table.image.data as Float32Array;
+    this.cables.strands.forEach((s, i) => { d.set(s.at, 4 * w * 2 * i); d.set(s.side, 4 * w * (2 * i + 1)); });
+    this.table.needsUpdate = true;
+
+    let a = 0, b = 0;
+    const p = new Vector3(), q = new Quaternion(), size = new Vector3(), n = new Vector3(), z = new Vector3(0, 0, 1), e = new Vector3();
+    for (const j of this.beads.list) {
+      const o = this.cables.pose(j.on, t), k = T.value(j.id, t), up = n.set(...j.dir).applyQuaternion(o.q);
+      p.set(...j.at).applyQuaternion(o.q).add(o.p);
+      if (j.to) {
+        e.set(...j.to).applyQuaternion(o.q).add(o.p).sub(p);
+        const l = e.length();
+        p.addScaledVector(e, 0.5).addScaledVector(up, 0.05);
+        q.setFromUnitVectors(z, e.normalize());
+        size.set(j.r, j.r, l).multiplyScalar(k > 0 ? 1 : 0);
+        size.x *= k; size.y *= k;
+        this.beads.bars.setMatrixAt(b++, M.compose(p, q, size));
+      } else {
+        q.setFromUnitVectors(z, up);
+        const s = Math.sqrt(k);
+        this.beads.domes.setMatrixAt(a++, M.compose(p, q, size.set(j.r * s, j.r * s, j.h * k)));
+      }
     }
-    this.floor.position.z = s.bench;
-    this.floor.visible = this.view.pitch > -2;
+    this.beads.domes.instanceMatrix.needsUpdate = this.beads.bars.instanceMatrix.needsUpdate = true;
+    this.cut();
+    this.world.updateMatrixWorld();
   }
 
-  private cut(s: Scene): Scene['cut'] {
-    if (!this.inside || s.cut) return s.cut;
+  private cut(): void {
+    for (const p of this.pieces.values()) p.u.uCutOn.value = 0;
+    if (!this.inside) return;
+    // the box opens towards the camera
     const x = Math.sin(this.view.yaw * RAD), y = -Math.cos(this.view.yaw * RAD);
-    // The arm on the bench opens lengthwise. On the rig it stays whole and the box opens.
-    if ((s.fade.base ?? 0) < 0.5) return { parts: ['arm', 'bearing'], n: [Math.sign(x) || 1, 0, 0], at: 0, k: 1 };
-    const n: [number, number, number] = Math.abs(x) > Math.abs(y) ? [Math.sign(x), 0, 0] : [0, Math.sign(y), 0];
-    return { parts: ['base', 'lid', ...FEET], n, at: n[0] || n[1] > 0 ? 24 : 8, k: 1 };
+    const n = Math.abs(x) > Math.abs(y) ? new Vector3(Math.sign(x), 0, 0) : new Vector3(0, Math.sign(y), 0), at = n.x || n.y > 0 ? 24 : 8;
+    for (const id of ['base', 'lid', ...FEET]) {
+      const p = this.pieces.get(id)!, o = this.cables.pose(id, this.time), m = n.clone().applyQuaternion(o.q);
+      p.u.uCutOn.value = 1;
+      p.u.uCut.value.set(m.x, m.y, m.z, at + m.dot(o.p));
+    }
   }
 
-  private moveCamera(to: View, seconds: number): void {
-    const a = { ...this.view }, b = { ...to };
-    let turn = (b.yaw - a.yaw) % 360;
-    if (turn > 180) turn -= 360;
-    if (turn < -180) turn += 360;
-    let t = 0;
-    if (this.opts.reducedMotion) seconds = 0;
-    this.cameraMove = (dt) => {
-      t += dt;
-      const k = seconds ? smooth(t / seconds) : 1;
-      // pull back a little when the two views are far apart
-      const far = Math.min(1, Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1], a.at[2] - b.at[2]) / 90 + Math.abs(turn) / 240);
-      this.view = {
-        yaw: a.yaw + turn * k,
-        pitch: a.pitch + (b.pitch - a.pitch) * k,
-        at: [a.at[0] + (b.at[0] - a.at[0]) * k, a.at[1] + (b.at[1] - a.at[1]) * k, a.at[2] + (b.at[2] - a.at[2]) * k],
-        size: (a.size + (b.size - a.size) * k) * (1 + 0.22 * far * Math.sin(Math.PI * k)),
-      };
-      return k < 1;
-    };
-    this.wake();
-  }
-
-  private placeCamera(jx: number, jy: number): void {
+  private camera(jx: number, jy: number): void {
     const w = this.canvas.clientWidth || 1, h = this.canvas.clientHeight || 1, i = this.inset, v = this.view;
     const aw = Math.max(80, w - i.left - i.right), ah = Math.max(80, h - i.top - i.bottom);
-    const half = Math.tan((FOV * RAD) / 2);
-    const d = v.size / (half * Math.min(ah, aw) / h);
-    const yaw = v.yaw * RAD, pitch = v.pitch * RAD;
-    const c = this.cam;
+    const d = v.size / (Math.tan((FOV * RAD) / 2) * Math.min(ah, aw * 0.8) / h);
+    const yaw = v.yaw * RAD, pitch = v.pitch * RAD, c = this.cam;
     c.aspect = w / h;
     c.near = Math.max(5, d - 700);
-    c.far = d + 1600;
+    c.far = d + 2400;
     c.position.set(v.at[0] + d * Math.sin(yaw) * Math.cos(pitch), v.at[1] - d * Math.cos(yaw) * Math.cos(pitch), v.at[2] + d * Math.sin(pitch));
     c.up.set(0, 0, 1);
     if (Math.abs(v.pitch) > 88) c.up.set(-Math.sin(yaw), Math.cos(yaw), 0);
@@ -507,65 +639,98 @@ export class Stage {
     c.setViewOffset(w, h, -ox + jx, -oy + jy, w, h);
     c.updateMatrixWorld();
     stageUniforms.uBgAt.value.set(0.5 + ox / w, 0.52 - oy / h, 1.05 * (aw / h), 0.95 * (ah / h));
-    stageUniforms.uBlurPx.value = Math.max(1, (this.dpr() * (1.7 * h * 0.5)) / (half * d));
   }
 
-  // --- light -----------------------------------------------------------------
+  // --- light -----------------------------------------------------------------------
 
-  /** `n < 0`: the fixed set used while moving. Otherwise the n-th sample of the area lights. */
-  private lights(n: number): void {
-    const v = this.view, g = this.goal;
-    const yaw = g.yaw * RAD;
-    const under = smooth((-v.pitch - 2) / 14);
-    const flip = 1 - 2 * under;
-    const at = new Vector3(v.at[0], v.at[1], v.at[2]);
-    const reach = Math.min(190, Math.max(64, v.size * 1.7));
-    const dark = this.theme === 'dark';
-    let sum = 0, floor = 0;
-    const put = (l: DirectionalLight, x: number, y: number, z: number, power: number, tint: Color) => {
-      const d = new Vector3(x * Math.cos(yaw) - y * Math.sin(yaw), x * Math.sin(yaw) + y * Math.cos(yaw), z * flip).normalize();
-      l.position.copy(at).addScaledVector(d, 600);
-      l.target.position.copy(at);
+  /** The two shadow pictures. `n < 0`: the lamp at its middle, else the n-th point of its glass. */
+  private shade(n: number): void {
+    const v = this.view, l = this.lamp;
+    // Their windows follow the camera in jumps, so that turning it draws nothing new.
+    const reach = 60 * 1.3 ** Math.ceil(Math.log(Math.max(1, (v.size * 1.75) / 60)) / Math.log(1.3)), grid = reach / 5;
+    const at = v.at.map((x) => Math.round(x / grid) * grid) as [number, number, number];
+    const key = `${reach.toFixed(1)},${at}`;
+    if (this.stirred || key !== this.lampAt || n >= 0) {
+      const d = LAMP.clone();
+      if (n >= 0) { const r = 0.055 * Math.sqrt(halton(n + 1, 2)), a = 2 * Math.PI * halton(n + 1, 3); d.x += r * Math.cos(a); d.y += r * Math.sin(a); }
+      l.target.position.set(...at);
+      l.position.set(...at).addScaledVector(d.normalize(), 700);
       l.target.updateMatrixWorld();
-      l.intensity = power;
-      l.color.copy(tint);
+      l.updateMatrixWorld();
       const c = l.shadow.camera;
-      if (c.right !== reach) {
-        c.left = c.bottom = -reach;
-        c.right = c.top = reach;
-        c.near = 200;
-        c.far = 1000;
-        c.updateProjectionMatrix();
-      }
-      const p = power * (tint.r + tint.g + tint.b) / 3;
-      sum += p;
-      floor += p * Math.max(0, d.z);
-    };
-    const kx = -0.43, ky = -0.55, kz = 0.8;
-    let jx = 0, jy = 0;
-    if (n >= 0) {
-      const r = Math.sqrt(halton(n + 1, 2)), a = 2 * Math.PI * halton(n + 1, 3);
-      jx = 0.24 * r * Math.cos(a);
-      jy = 0.24 * r * Math.sin(a);
+      c.left = c.bottom = -reach;
+      c.right = c.top = reach;
+      c.near = 250;
+      c.far = 1200;
+      c.updateProjectionMatrix();
+      this.gl.shadowMap.needsUpdate = true;
+      this.lampAt = n >= 0 ? '' : key;
     }
-    put(this.key, kx + jx, ky + jy, kz, Math.PI * (dark ? 0.8 : 0.78), new Color('#fff3e6'));
-    const K = this.dome.length;
-    this.dome.forEach((l, i) => {
-      let z = 0.5, a = 0.9 + (2 * Math.PI * i) / K;
-      if (n >= 0) {
-        z = 0.03 + 0.97 * halton(n + 1, 5);
-        a = (2 * Math.PI * (i + halton(n + 1, 7))) / K;
-      }
-      const c = Math.sqrt(1 - z * z);
-      const sky = n >= 0 ? 0.62 + 0.76 * z : 1;
-      put(l, c * Math.cos(a), c * Math.sin(a), z, ((2 * Math.PI) / K) * (dark ? 0.36 : 0.5) * sky, new Color('#eef4ff'));
-    });
-    stageUniforms.uLightSum.value = sum;
-    stageUniforms.uFloorSum.value = Math.max(0.001, floor);
-    this.world.environmentRotation.set(Math.PI * under, 0, yaw, 'ZXY');
+    l.shadow.radius = n < 0 ? Math.max(4.5, (1.5 * l.shadow.mapSize.x) / (2 * reach)) : 1.5;
+
+    const wide = Math.min(1400, reach * 2.6), step = wide / 10, x = Math.round(v.at[0] / step) * step, y = Math.round(v.at[1] / step) * step, sky = `${wide.toFixed(1)},${x},${y}`;
+    if (this.stirred || sky !== this.skyAt) {
+      this.skyAt = sky;
+      const c = this.skyCam;
+      c.left = c.bottom = -wide / 2;
+      c.right = c.top = wide / 2;
+      c.position.set(x, y, 600);
+      c.up.set(0, 1, 0);
+      c.lookAt(x, y, 0);
+      c.updateProjectionMatrix();
+      c.updateMatrixWorld();
+      stageUniforms.uSkyAt.value.set(x, y, wide, this.sky.width);
+      for (const s of this.skins) s.mesh.material = s.height;
+      this.hide(true);
+      const env = this.world.environment, flag = this.gl.shadowMap.needsUpdate;
+      this.world.environment = null;
+      this.gl.shadowMap.needsUpdate = false;
+      this.gl.setRenderTarget(this.sky);
+      this.gl.setClearColor(0x000000, 0);
+      this.gl.clear();
+      this.gl.render(this.world, c);
+      this.gl.shadowMap.needsUpdate = flag;
+      this.world.environment = env;
+      this.hide(false);
+      for (const s of this.skins) s.mesh.material = s.full;
+    }
+    this.stirred = false;
   }
 
-  // --- drawing ---------------------------------------------------------------
+  /** Bench, backdrop, solder and clear plastic stay out of the helper pictures. */
+  private hide(on: boolean, bench = true): void {
+    if (bench) this.bench.visible = !on;
+    this.back.visible = !on;
+    if (bench) this.beads.domes.visible = this.beads.bars.visible = !on;
+    for (const id of ['sleeve-in', 'sleeve-switched']) this.pieces.get(id)!.node.visible = !on;
+  }
+
+  /** What lies inside the box, small and without the shell, for the shell to let through. */
+  private peek(): void {
+    const empty = this.time < this.boxed;
+    stageUniforms.uHintOn.value = this.plain || empty ? 0 : 1;
+    if (this.plain || empty) return;
+    const shell = SHELL.map((id) => this.pieces.get(id)!.node);
+    for (const s of shell) s.visible = false;
+    this.hide(true, false);
+    stageUniforms.uPass.value = 1;
+    stageUniforms.uHintOn.value = 0;
+    const flag = this.gl.shadowMap.needsUpdate;
+    this.gl.shadowMap.needsUpdate = false;
+    stageUniforms.uBgSize.value.set(this.hint.width, this.hint.height);
+    this.gl.setRenderTarget(this.hint);
+    this.gl.setClearColor(0x000000, 0);
+    this.gl.clear();
+    this.gl.render(this.world, this.cam);
+    this.gl.shadowMap.needsUpdate = flag;
+    stageUniforms.uPass.value = 0;
+    stageUniforms.uHintOn.value = 1;
+    this.hide(false, false);
+    for (const s of shell) s.visible = true;
+    stageUniforms.uHint.value = this.hint.texture;
+  }
+
+  // --- drawing ---------------------------------------------------------------------
 
   private dpr = () => (this.plain ? 0.5 : Math.min(window.devicePixelRatio || 1, 2));
 
@@ -576,11 +741,10 @@ export class Stage {
     const full = this.gl.extensions.has('EXT_color_buffer_float') && this.gl.extensions.has('OES_texture_float_linear');
     const make = (type: typeof HalfFloatType | typeof FloatType, samples: number, depth: boolean, k = 1) =>
       new WebGLRenderTarget(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), { type, samples, depthBuffer: depth, minFilter: LinearFilter, magFilter: LinearFilter });
-    this.moving?.dispose();
-    this.frame?.dispose();
-    this.sum?.forEach((t) => t.dispose());
-    this.moving = make(HalfFloatType, this.plain ? 0 : 4, true, this.motionScale);
+    for (const t of [this.moving, this.frame, this.hint, ...(this.sum ?? [])]) t?.dispose();
+    this.moving = make(HalfFloatType, this.plain ? 0 : 4, true, this.scale);
     this.frame = make(HalfFloatType, 0, true);
+    this.hint = make(HalfFloatType, 0, true, 1 / 5);
     this.sum = [make(full ? FloatType : HalfFloatType, 0, false), make(full ? FloatType : HalfFloatType, 0, false)];
     this.still = 0;
   }
@@ -596,97 +760,96 @@ export class Stage {
   private readonly tick = (now: number): void => {
     this.raf = 0;
     if (this.gone) return;
-    const dt = Math.min(this.plain ? 0.5 : 0.05, Math.max(0, (now - this.last) / 1000));
-    if (now - this.last > 26 && this.still === 0) this.slow++;
-    else this.slow = Math.max(0, this.slow - 0.25);
+    const gap = now - this.last, dt = Math.min(this.plain ? 0.2 : 0.045, Math.max(0, gap / 1000));
     this.last = now;
     if (!this.ready) return;
+    this.pace(gap);
 
-    let moving = false;
-    if (this.animate) moving = this.animate(dt) || moving;
-    if (this.cameraMove) {
-      moving = true;
-      if (!this.cameraMove(dt)) this.cameraMove = null;
-    }
-    if (this.toy) {
-      if (!this.toy.done) {
-        this.toy.step(dt);
+    let moving = this.advance(dt);
+    if (!this.own) {
+      const goal = this.track(this.time);
+      if (this.join) {
+        this.join.t += dt / this.join.time;
+        this.view = between(this.join.from, goal, ease(this.join.t));
+        if (this.join.t >= 1) this.join = null;
         moving = true;
-      } else if (!this.toy.holds) this.toy = null;
+      } else this.view = goal;
     }
     moving = this.glide(dt) || moving;
-    moving = this.fadeGlow(dt) || moving;
-    if (moving) this.still = 0;
+    moving = this.glow(dt) || moving;
+    if (moving || this.stirred) this.still = 0;
 
     const limit = this.plain ? SAMPLES.plain : this.low ? SAMPLES.low : SAMPLES.high;
     if (this.still === 0) this.drawMoving();
     else this.drawStill(this.still - 1);
     this.still++;
     this.opts.onFrame();
-    if (moving || this.still <= limit) this.raf = requestAnimationFrame(this.tick);
+    // scrolled away, everything waits until it is in view again
+    if (!this.raf && this.seen && (moving || this.still <= limit)) this.raf = requestAnimationFrame(this.tick);
   };
 
-  private fadeGlow(dt: number): boolean {
+  /** Fewer pixels while moving if this machine cannot keep up with its own screen. */
+  private pace(gap: number): void {
+    if (this.plain || this.still !== 1 || gap > 200) return;
+    this.beat = Math.min(Math.max(7, gap), this.beat * 1.002);
+    this.late = Math.max(0, this.late + (gap > this.beat * 1.45 ? 1 : -0.5));
+    if (this.late > 12 && this.scale > 0.5) {
+      this.scale -= 0.15;
+      this.late = 0;
+      this.moving.setSize(Math.round(this.frame.width * this.scale), Math.round(this.frame.height * this.scale));
+    }
+  }
+
+  private glow(dt: number): boolean {
     let changing = false;
     const step = dt * 7;
-    for (const p of this.pieces.values()) {
-      const want = this.lit?.has(p.id) || this.lit?.has(p.key) ? 1 : 0;
-      const g = p.u.uGlow, d = p.u.uDim, dim = this.lit && !want ? 1 : 0;
-      for (const [x, to] of [[g, want], [d, dim]] as const) {
+    const set = (u: PieceUniforms, id: string) => {
+      const want = this.lit?.has(id) ? 1 : 0, dim = this.lit && !want ? 1 : 0;
+      for (const [x, to] of [[u.uGlow, want], [u.uDim, dim]] as const) {
         if (x.value === to) continue;
         x.value = Math.abs(x.value - to) <= step ? to : x.value + Math.sign(to - x.value) * step;
         changing = true;
       }
-    }
+    };
+    for (const p of this.pieces.values()) set(p.u, p.id);
+    for (const [id, list] of this.strands) for (const { u } of list) set(u, id);
     return changing;
   }
 
   private draw(target: WebGLRenderTarget, n: number): void {
-    stageUniforms.uFrame.value = n < 0 ? 0 : n % 64;
-    stageUniforms.uBgSize.value.set(target.width, target.height);
-    this.lights(n);
-    // One picture has to do while things move, so its shadows are soft by themselves.
-    this.key.shadow.radius = n < 0 ? 9 : 1.5;
-    for (const l of this.dome) l.shadow.radius = n < 0 ? 44 : 1.5;
-    this.gl.setRenderTarget(target);
     this.gl.info.reset();
+    this.shade(n);
+    this.peek();
+    stageUniforms.uBgSize.value.set(target.width, target.height);
+    this.gl.setRenderTarget(target);
     this.gl.render(this.world, this.cam);
   }
 
   private blit(material: ShaderMaterial, target: WebGLRenderTarget | null): void {
     this.quad.material = material;
-    const shadows = this.gl.shadowMap.autoUpdate;
-    this.gl.shadowMap.autoUpdate = false;
     this.gl.setRenderTarget(target);
     this.gl.render(this.quad, this.quadCam);
-    this.gl.shadowMap.autoUpdate = shadows;
   }
 
   private drawMoving(): void {
-    if (this.slow > 14 && this.motionScale > 0.55) {
-      this.motionScale -= 0.2;
-      this.slow = 0;
-      this.moving.setSize(Math.round(this.frame.width * this.motionScale), Math.round(this.frame.height * this.motionScale));
-    }
-    this.apply(this.live);
-    this.placeCamera(0, 0);
+    if (this.stirred || this.inside) this.place();
+    this.camera(0, 0);
     this.draw(this.moving, -1);
     this.show(0);
   }
 
   private drawStill(n: number): void {
     const k = this.dpr();
-    this.placeCamera((halton(n + 1, 2) - 0.5) / k, (halton(n + 1, 3) - 0.5) / k);
+    this.camera((halton(n + 1, 2) - 0.5) / k, (halton(n + 1, 3) - 0.5) / k);
     this.draw(this.frame, n);
-    const [a, b] = this.sum;
-    const u = this.average.uniforms;
+    const [a, b] = this.sum, u = this.average.uniforms;
     u.now.value = this.frame.texture;
     u.sum.value = a.texture;
     u.k.value = 1 / (n + 1);
     this.blit(this.average, b);
     this.sum = [b, a];
-    this.placeCamera(0, 0);
-    this.show(smooth((n - 5) / 18));
+    this.camera(0, 0);
+    this.show(smooth((n - 3) / 14));
   }
 
   private show(k: number): void {
@@ -697,7 +860,7 @@ export class Stage {
     this.blit(this.final, null);
   }
 
-  // --- pointer ---------------------------------------------------------------
+  // --- pointer -----------------------------------------------------------------------
 
   private spin = { yaw: 0, pitch: 0 };
 
@@ -712,7 +875,7 @@ export class Stage {
   }
 
   private turn(yaw: number, pitch: number): void {
-    this.view = { ...this.view, yaw: this.view.yaw + yaw, pitch: Math.max(-80, Math.min(86, this.view.pitch + pitch)) };
+    this.view = { ...this.view, yaw: this.view.yaw + yaw, pitch: Math.max(4, Math.min(88, this.view.pitch + pitch)) };
   }
 
   private held = new Map<number, Vector2>();
@@ -720,9 +883,9 @@ export class Stage {
   private pointer(): void {
     const el = this.canvas, on = { signal: this.abort.signal };
     // Phones take the graphics context away from pages in the background. Three rebuilds the rest by itself.
-    el.addEventListener('webglcontextrestored', () => { if (this.ready) this.light(); this.wake(); }, on);
+    el.addEventListener('webglcontextrestored', () => { if (this.ready) { this.light(); this.floor(); } this.stirred = true; this.wake(); }, on);
     let travelled = 0, began = 0, stamp = 0;
-    const grab = () => { this.cameraMove = null; };
+    const grab = () => { this.own = true; this.join = null; };
     el.style.touchAction = 'none';
     el.addEventListener('pointerdown', (e) => {
       if (e.button > 2) return;
@@ -763,7 +926,7 @@ export class Stage {
       const cap = 260;
       this.spin.yaw = Math.max(-cap, Math.min(cap, this.spin.yaw));
       this.spin.pitch = Math.max(-cap, Math.min(cap, this.spin.pitch));
-      this.wake();
+      if (travelled >= 5) this.wake();
     };
     el.addEventListener('pointerup', up, on);
     el.addEventListener('pointercancel', up, on);
@@ -777,21 +940,19 @@ export class Stage {
   }
 
   private zoom(k: number): void {
-    this.view = { ...this.view, size: Math.max(7, Math.min(170, this.view.size * k)) };
+    this.view = { ...this.view, size: Math.max(7, Math.min(260, this.view.size * k)) };
   }
 
   private pan(dx: number, dy: number): void {
     const h = this.canvas.clientHeight || 1, d = this.cam.position.distanceTo(new Vector3(...this.view.at));
-    const mm = (2 * d * Math.tan((FOV * RAD) / 2)) / h;
-    const e = this.cam.matrixWorld.elements;
-    const at = this.view.at;
+    const mm = (2 * d * Math.tan((FOV * RAD) / 2)) / h, e = this.cam.matrixWorld.elements, at = this.view.at;
     const lim = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, x));
     this.view = {
       ...this.view,
       at: [
-        lim(at[0] - e[0] * dx * mm + e[4] * dy * mm, -90, 90),
-        lim(at[1] - e[1] * dx * mm + e[5] * dy * mm, -110, 90),
-        lim(at[2] - e[2] * dx * mm + e[6] * dy * mm, -10, 160),
+        lim(at[0] - e[0] * dx * mm + e[4] * dy * mm, -300, 300),
+        lim(at[1] - e[1] * dx * mm + e[5] * dy * mm, -300, 200),
+        lim(at[2] - e[2] * dx * mm + e[6] * dy * mm, -10, 180),
       ],
     };
   }
@@ -800,25 +961,35 @@ export class Stage {
     const r = this.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const ray = new Raycaster();
     ray.setFromCamera(new Vector2((x / r.width) * 2 - 1, 1 - (y / r.height) * 2), this.cam);
-    const seen = [...this.pieces.values()].filter((p) => p.node.visible && p.u.uFade.value > 0.5);
-    for (const { node } of seen) node.updateMatrixWorld();
-    const hits = ray.intersectObjects(seen.map((p) => p.node), true);
+    const hits = ray.intersectObjects([...this.pieces.values()].filter((p) => p.node.visible).map((p) => p.node), true);
+    let best = Infinity, id: string | null = null;
     for (const hit of hits) {
-      const p = this.pieces.get(hit.object.userData.piece as string)!;
-      const c = p.u.uCut.value;
+      const p = this.pieces.get(hit.object.userData.piece as string)!, c = p.u.uCut.value;
       if (p.u.uCutOn.value && hit.point.x * c.x + hit.point.y * c.y + hit.point.z * c.z > c.w) continue;
-      this.opts.onPick(p.key === 'loom' ? 'loom' : (PART_OF[p.id] ?? null), x, y);
-      return;
+      best = hit.distance;
+      id = p.id;
+      break;
     }
-    this.opts.onPick(null, x, y);
+    // wires are bent on the graphics card, so they are found by their centre lines
+    const q = new Vector3();
+    for (const s of this.cables.strands) {
+      for (let i = 0; i < s.n; i++) {
+        q.set(s.at[4 * i], s.at[4 * i + 1], s.at[4 * i + 2]);
+        const d = ray.ray.direction.dot(q.clone().sub(ray.ray.origin));
+        if (d < best - 0.2 && ray.ray.distanceToPoint(q) < s.at[4 * i + 3] + 0.5) { best = d; id = s.id; }
+      }
+    }
+    this.opts.onPick(id && id in PART_OF ? PART_OF[id] : null, x, y);
   }
 
   dispose(): void {
     this.gone = true;
     cancelAnimationFrame(this.raf);
-    this.overtake?.();
+    this.play?.done();
     this.abort.abort();
     this.resizer.disconnect();
+    this.watch.disconnect();
+    for (const s of this.skins) s.height.dispose();
     this.world.traverse((o) => {
       const m = o as Mesh;
       if (!m.isMesh) return;
@@ -826,9 +997,10 @@ export class Stage {
       for (const x of [m.material].flat()) x.dispose();
     });
     this.look.dispose();
+    this.table?.dispose();
     this.room?.dispose();
-    for (const t of [this.moving, this.frame, ...this.sum]) t.dispose();
+    this.planks?.dispose();
+    for (const t of [this.moving, this.frame, this.hint, this.sky, ...this.sum]) t.dispose();
     this.gl.dispose();
   }
 }
-

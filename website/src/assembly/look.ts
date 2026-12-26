@@ -1,23 +1,29 @@
 /**
- * How the rig looks: materials, studio light and the final picture.
+ * How the bench and the rig look: materials, light and the final picture.
  *
- * World units are millimetres, z up. Diffuse light comes only from a few
- * directional lights with shadows, a key and a sampled sky dome. While the
- * camera rests, `scene.ts` moves those lights a little each frame and averages
- * the frames, which turns them into soft area light with real contact shadows.
+ * World units are millimetres, z up. One lamp casts shadows. The light of the
+ * room comes from everywhere above, so how much of it reaches a spot is read from
+ * a map of heights seen from above, averaged over small, middle and wide areas.
+ * That gives soft shade under and between the parts for a few texture reads.
  * Reflections come from a studio made of glowing panels.
  */
 import {
   BackSide,
   Color,
+  CustomBlending,
   DoubleSide,
   FrontSide,
-  Matrix4,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  MaxEquation,
+  MirroredRepeatWrapping,
+  OrthographicCamera,
   Mesh,
   MeshBasicMaterial,
   MeshDepthMaterial,
   MeshPhysicalMaterial,
   NoColorSpace,
+  OneFactor,
   PlaneGeometry,
   PMREMGenerator,
   RGBADepthPacking,
@@ -35,9 +41,9 @@ import {
   type Material,
   type WebGLProgramParametersWithUniforms,
   type WebGLRenderer,
-  type WebGLRenderTarget,
+  WebGLRenderTarget,
 } from 'three';
-import rig from './rig.json';
+import rig from './rig.json' with { type: 'json' };
 
 interface Spec {
   colour?: string;
@@ -59,82 +65,118 @@ const SPECS = rig.materials as unknown as Record<string, Spec>;
 
 /** One set per model piece, shared by all its materials and its shadow. */
 export interface PieceUniforms extends Record<string, IUniform> {
-  uFade: IUniform<number>;
-  uReveal: IUniform<number>;
   uCut: IUniform<Vector4>;
   uCutOn: IUniform<number>;
   uGlow: IUniform<number>;
   uDim: IUniform<number>;
-  uMoveA: IUniform<Matrix4>;
-  uMoveB: IUniform<Matrix4>;
-  uLets: IUniform<Vector2>;
-  uTakes: IUniform<Vector2>;
+  /** Row of a wire in the table of centre lines, its number of points, and the part of it that this cover hides. */
+  uRow: IUniform<Vector4>;
 }
 
 export const pieceUniforms = (): PieceUniforms => ({
-  uFade: { value: 1 },
-  uReveal: { value: 1 },
   uCut: { value: new Vector4(1, 0, 0, 0) },
   uCutOn: { value: 0 },
   uGlow: { value: 0 },
   uDim: { value: 0 },
-  uMoveA: { value: new Matrix4() },
-  uMoveB: { value: new Matrix4() },
-  uLets: { value: new Vector2(1, 2) },
-  uTakes: { value: new Vector2(1, 2) },
+  uRow: { value: new Vector4(0, 2, 0, 1) },
 });
 
 /** Shared by everything on the stage. */
 export const stageUniforms = {
-  uFrame: { value: 0 },
-  uLightSum: { value: 1 },
-  uFloorSum: { value: 1 },
   uAmbient: { value: new Color(0.16, 0.17, 0.18) },
   uFloorLight: { value: new Color(0.1, 0.1, 0.1) },
   uBgIn: { value: new Color(1, 1, 1) },
   uBgOut: { value: new Color(1, 1, 1) },
   uBgAt: { value: new Vector4(0.5, 0.55, 1, 1) },
   uBgSize: { value: new Vector2(1, 1) },
-  uBlurPx: { value: 6 },
   uAccent: { value: new Color('#ff7a1a') },
+  /** Heights from above: middle x, y and width of the map, mm. */
+  uSky: { value: null as Texture | null },
+  uSkyAt: { value: new Vector4(0, 0, 400, 1024) },
+  /** What is inside the box, small: colour and distance from the camera. */
+  uHint: { value: null as Texture | null },
+  uHintOn: { value: 0 },
+  uTube: { value: null as Texture | null },
+  uFar: { value: 900 },
+  /** 1 while the small picture of the inside is drawn: distance goes where opacity would. */
+  uPass: { value: 0 },
 };
 
-const VERT_DECL = /* glsl */ `
-varying vec3 vObj; varying vec3 vObjN; varying vec3 vW; varying float vU;
-uniform mat4 uMoveA; uniform mat4 uMoveB; uniform vec2 uLets; uniform vec2 uTakes;
-`;
-const VERT_BODY = /* glsl */ `
-vObj = position; vObjN = normal; vU = uv.x;
-#ifdef CABLE
-{
-  float wa = 1.0 - smoothstep(uLets.x, uLets.y, uv.x), wb = smoothstep(uTakes.x, uTakes.y, uv.x);
-  vec3 p = transformed;
-  transformed += ((uMoveA * vec4(p, 1.0)).xyz - p) * wa + ((uMoveB * vec4(p, 1.0)).xyz - p) * wb;
+const TUBE = /* glsl */ `
+#ifdef TUBE
+uniform highp sampler2D uTube; uniform vec4 uRow;
+vec3 tubeN; float tubeAt;
+vec3 tubePoint() {
+  // position.x: ring, y and z: cosine and sine round it
+  float n = uRow.y, u = mix(uRow.z, uRow.w, clamp((position.x - 1.0) / (n - 1.0), 0.0, 1.0)) * (n - 1.0);
+  int row = 2 * int(uRow.x), i = int(min(floor(u), n - 2.0));
+  float f = u - float(i);
+  vec4 a = texelFetch(uTube, ivec2(i, row), 0), b = texelFetch(uTube, ivec2(i + 1, row), 0), c = mix(a, b, f);
+  vec3 p0 = texelFetch(uTube, ivec2(max(i - 1, 0), row), 0).xyz, p3 = texelFetch(uTube, ivec2(min(i + 2, int(n) - 1), row), 0).xyz;
+  vec3 t = normalize(mix(b.xyz - p0, p3 - a.xyz, f));
+  vec3 s = mix(texelFetch(uTube, ivec2(i, row + 1), 0).xyz, texelFetch(uTube, ivec2(i + 1, row + 1), 0).xyz, f);
+  s = normalize(s - t * dot(s, t));
+  vec3 o = s * position.y + cross(t, s) * position.z;
+  bool lid = position.x < 0.5 || position.x > n + 0.5;
+  tubeN = lid ? (position.x < 0.5 ? -t : t) : o;
+  tubeAt = u;
+  return c.xyz + (lid ? vec3(0.0) : o * c.w);
 }
 #endif
-vW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+`;
+const VERT_DECL = /* glsl */ `
+varying vec3 vObj; varying vec3 vObjN; varying vec3 vW;
+${TUBE}
+`;
+const VERT_BODY = /* glsl */ `
+vObj = position; vObjN = normal;
+#ifdef TUBE
+  transformed = tubeP; vObj = vec3(tubeAt, position.yz); vObjN = tubeN;
+#endif
+#ifdef USE_INSTANCING
+  vW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+#else
+  vW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+#endif
 `;
 const FRAG_DECL = /* glsl */ `
-varying vec3 vObj; varying vec3 vObjN; varying vec3 vW; varying float vU;
-uniform float uFade, uReveal, uCutOn, uGlow, uDim, uFrame; uniform vec4 uCut;
-float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+varying vec3 vObj; varying vec3 vObjN; varying vec3 vW;
+uniform float uCutOn, uGlow, uDim; uniform vec4 uCut;
 `;
 const FRAG_CLIP = /* glsl */ `
-if (uFade < 0.999 && uFade <= ign(gl_FragCoord.xy + 5.588238 * uFrame)) discard;
-#ifdef CABLE
-if (vU > uReveal) discard;
-#endif
 if (uCutOn > 0.5 && dot(vW, uCut.xyz) > uCut.w) discard;
-#ifdef THIN
-// clear plastic lets part of the light through
-if (ign(gl_FragCoord.xy + 5.588238 * uFrame) < THIN) discard;
-#endif
 `;
 
 const LIGHT_DECL = /* glsl */ `
-uniform float uLightSum, uFloorSum, uBlurPx; uniform vec3 uAmbient, uFloorLight, uAccent, uBgIn, uBgOut; uniform vec4 uBgAt; uniform vec2 uBgSize;
+uniform vec3 uAmbient, uFloorLight, uAccent, uBgIn, uBgOut; uniform vec4 uBgAt, uSkyAt; uniform vec2 uBgSize;
+uniform highp sampler2D uSky; uniform sampler2D uHint; uniform float uHintOn, uFar, uPass;
 uniform mat3 normalMatrix;
 float gLit = 0.0;
+// Cubic instead of straight-line blending between the few big texels of a coarse level: no bands on walls.
+vec4 skySmooth(vec2 uv, float lod) {
+  float size = uSkyAt.w / exp2(floor(lod + 0.5));
+  vec2 q = uv * size - 0.5, i = floor(q), f = q - i, g = 1.0 - f;
+  vec2 w0 = g * g * g / 6.0, w1 = (4.0 + 3.0 * f * f * f - 6.0 * f * f) / 6.0, w2 = (4.0 + 3.0 * g * g * g - 6.0 * g * g) / 6.0, w3 = f * f * f / 6.0;
+  vec2 a = w0 + w1, b = w2 + w3, u = (i - 0.5 + w1 / a) / size, v = (i + 1.5 + w3 / b) / size;
+  lod = floor(lod + 0.5);
+  return a.y * (a.x * textureLod(uSky, vec2(u.x, u.y), lod) + b.x * textureLod(uSky, vec2(v.x, u.y), lod)) + b.y * (a.x * textureLod(uSky, vec2(u.x, v.y), lod) + b.x * textureLod(uSky, vec2(v.x, v.y), lod));
+}
+/** How much of the light from above reaches a spot: 0 to 1. */
+float skyOpen(vec3 p, vec3 n) {
+  float shut = 0.0, z = p.z + max(0.0, n.z) * 0.25;
+  for (int i = 0; i < 4; i++) {
+    float r = i == 0 ? 1.6 : i == 1 ? 6.0 : i == 2 ? 20.0 : 60.0;
+    vec2 uv = (p.xy + n.xy * r * 0.8 - uSkyAt.xy) / uSkyAt.z + 0.5;
+    vec4 m = skySmooth(uv, max(0.0, log2(r * uSkyAt.w / uSkyAt.z)));
+    float h = m.x * 256.0, v = max(0.0, m.y * 65536.0 - h * h), d = h - z;
+    float above = max(0.0, 0.5 * (d + sqrt(d * d + 0.64 * v)) - 0.05 * r);
+    // light gets in under what hovers: the lowest point up there counts too
+    float low = 256.0 * (1.0 - m.b / max(0.02, m.a));
+    above *= r / (r + 1.3 * max(0.0, low - z - 0.4));
+    shut += (i == 0 ? 0.34 : i == 1 ? 0.40 : i == 2 ? 0.42 : 0.38) * above / r;
+  }
+  return 1.0 / (1.0 + shut);
+}
 vec3 stageBg() {
   vec2 q = (gl_FragCoord.xy / uBgSize - uBgAt.xy) * vec2(uBgSize.x / uBgSize.y, 1.0) / uBgAt.zw;
   return mix(uBgIn, uBgOut, smoothstep(0.0, 1.0, length(q)));
@@ -149,7 +191,7 @@ float noise3(vec3 x) {
 }
 // Direct light is diffuse only; what each light lets through also tells how open the spot is.
 void RE_Direct_Soft(const in IncidentLight l, const in vec3 p, const in vec3 n, const in vec3 v, const in vec3 cn, const in PhysicalMaterial m, inout ReflectedLight r) {
-  gLit += dot(l.color, vec3(0.3333));
+  gLit = max(gLit, dot(l.color, vec3(0.3333)) / 3.14159);
   float d = dot(n, l.direction);
   #ifndef SOFT
   #define SOFT 0.0
@@ -208,30 +250,35 @@ if (uCutOn > 0.5 && !gl_FrontFacing) { normal = normalize(mat3(viewMatrix) * uCu
 `;
 
 const AFTER_LIGHTS = /* glsl */ `
-float open_ = clamp(gLit / uLightSum, 0.0, 1.0);
-float occ = smoothstep(0.0, 0.62, open_);
+float open_, occ;
 {
   vec3 wn = normalize((vec4(geometryNormal, 0.0) * viewMatrix).xyz);
-  iblIrradiance = mix(uFloorLight, uAmbient, wn.z * 0.5 + 0.5) * PI * mix(0.45, 1.0, occ);
-  radiance *= mix(0.16, 1.18, occ);
+  open_ = skyOpen(vW, wn);
+  occ = clamp(open_ * 0.86 + 0.14 * min(1.0, gLit), 0.0, 1.0);
+  vec3 bounce = uFloorLight * mix(0.35, 1.0, open_);
+  iblIrradiance = mix(bounce, uAmbient * open_, smoothstep(-0.9, 0.9, wn.z)) * PI;
+  float shine = smoothstep(0.02, 0.62, occ);
+  radiance *= mix(0.10, 1.12, shine);
   #ifdef USE_CLEARCOAT
-    clearcoatRadiance *= mix(0.12, 1.0, occ);
+    clearcoatRadiance *= mix(0.08, 1.0, shine);
   #endif
 }
 `;
 
-/** Clear, tinted plastic: what lies behind shows through, blurred by the layers. */
+/** Printed shell: nearly opaque. Only what lies right behind the wall shows, as a soft darker patch. */
 const SEE_THROUGH = /* glsl */ `
-#ifdef USE_TRANSMISSION
-{
-  vec3 nn = normalize(normal);
-  float facing = saturate(dot(nn, normalize(vViewPosition)));
-  vec2 uvS = gl_FragCoord.xy / transmissionSamplerSize + nn.xy * vec2(1.0, transmissionSamplerSize.x / transmissionSamplerSize.y) * 0.010;
-  vec3 back = textureBicubic(transmissionSamplerMap, uvS, log2(max(1.0, uBlurPx))).rgb;
-  back = mix(back, sqrt(max(back, 0.0)), 0.42);       // the plastic itself scatters light into the box
-  float path = 1.0 / max(0.25, facing);
-  vec3 through = back * pow(SHELL_TINT, vec3(path * (1.0 + gTone * 2.0)));
-  totalDiffuse = mix(totalDiffuse, through, transmission * mix(0.55, 1.0, facing) * (1.0 + gTone));
+#ifdef SHELL
+if (uHintOn > 0.5) {
+  vec2 q = gl_FragCoord.xy / uBgSize; float sum = 0.0; vec3 c = vec3(0.0);
+  float px = 3.2 / max(1.0, abs(vViewPosition.z)) * 2.35;
+  for (int i = 0; i < 9; i++) {
+    float a = float(i) * 2.39996, r = sqrt((float(i) + 0.5) / 9.0) * px;
+    vec4 s = textureLod(uHint, q + vec2(cos(a), sin(a)) * r * vec2(uBgSize.y / uBgSize.x, 1.0), 0.0);
+    float gap = s.a - abs(vViewPosition.z), w = s.a > 0.0 ? exp(-max(0.0, gap - 1.0) / 11.0) * step(-0.5, gap) : 0.0;
+    c += s.rgb * w; sum += w;
+  }
+  float k = SHELL * sum / 9.0;
+  if (sum > 0.0) totalDiffuse = mix(totalDiffuse, totalDiffuse * (0.34 + 1.1 * c / sum), k);
 }
 #endif
 `;
@@ -246,8 +293,8 @@ interface PatchOptions {
 }
 
 /**
- * Three's shadow lookup takes five samples, enough for the many averaged frames
- * of a still picture. A wide radius, used while things move, gets twenty, each
+ * Three's shadow lookup takes five samples, enough for the averaged frames of a
+ * still picture. A wide radius, used while things move, gets twelve, each
  * compared at the depth of the surface under that sample so that a tilted
  * surface does not shade itself.
  */
@@ -256,11 +303,11 @@ const SOFT_SHADOW = /* glsl */ `
     float radius = shadowRadius / shadowMapSize.x;
     float phi = interleavedGradientNoise(gl_FragCoord.xy) * PI2;
     shadow = 0.0;
-    for (int i = 0; i < 20; i++) {
-      vec2 o = vogelDiskSample(i, 20, phi) * radius;
+    for (int i = 0; i < 12; i++) {
+      vec2 o = vogelDiskSample(i, 12, phi) * radius;
       shadow += texture(shadowMap, vec3(shadowCoord.xy + o, shadowCoord.z + clamp(dot(slope, o), -0.02, 0.02)));
     }
-    shadow *= 0.05;
+    shadow /= 12.0;
   } else if (frustumTest) {`;
 const SHADOWS = ShaderChunk.shadowmap_pars_fragment
   .replace('bool inFrustum =', `vec3 sx = dFdx(shadowCoord.xyz), sy = dFdy(shadowCoord.xyz);
@@ -279,7 +326,7 @@ function patch(material: Material, u: PieceUniforms, key: string, o: PatchOption
   material.customProgramCacheKey = () => key + defines;
   material.onBeforeCompile = (s: WebGLProgramParametersWithUniforms) => {
     Object.assign(s.uniforms, u, stageUniforms, Object.fromEntries(tuned.map(({ k, value }) => [`u_${k}`, { value }])));
-    s.vertexShader = defines + s.vertexShader.replace('#include <common>', `#include <common>\n${VERT_DECL}`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
+    s.vertexShader = defines + s.vertexShader.replace('#include <common>', `#include <common>\n${VERT_DECL}`).replace('void main() {', `void main() {\n#ifdef TUBE\nvec3 tubeP = tubePoint();\n#endif`).replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n#ifdef TUBE\nobjectNormal = tubeN;\n#endif`).replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
     let f = defines + s.fragmentShader.replace('#include <common>', `#include <common>\n${FRAG_DECL}`).replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${FRAG_CLIP}`);
     f = f.replace('#include <shadowmap_pars_fragment>', SHADOWS);
     if (f.includes('#include <lights_fragment_begin>')) {
@@ -291,10 +338,9 @@ function patch(material: Material, u: PieceUniforms, key: string, o: PatchOption
         .replace(
           '#include <opaque_fragment>',
           o.floor
-            ? `float open2 = dot(reflectedLight.directDiffuse, vec3(0.3333)) * PI / uFloorSum;
-               float far_ = smoothstep(FLOOR_IN, FLOOR_OUT, length(vObj.xy));
-               outgoingLight = stageBg() * mix(mix(0.10, 1.0, pow(clamp(open2, 0.0, 1.0), 2.6)), 1.0, far_);
-               #include <opaque_fragment>`
+            ? `outgoingLight = mix(outgoingLight, stageBg(), smoothstep(uFar * 0.45, uFar, length(vW.xy - vec2(0.0, -50.0))));
+               #include <opaque_fragment>
+               if (uPass > 0.5) gl_FragColor.a = vViewPosition.z;`
             : `if (uCutOn > 0.5 && !gl_FrontFacing) {
                  // sections are hatched, as on a drawing
                  vec3 e = vec3(1.0) - abs(uCut.xyz); float q = dot(vW, e * vec3(1.0, 1.0, 1.0)) / 2.6;
@@ -303,7 +349,8 @@ function patch(material: Material, u: PieceUniforms, key: string, o: PatchOption
                }
                outgoingLight = mix(outgoingLight, outgoingLight * 0.55 + stageBg() * 0.2, uDim);
                outgoingLight += uAccent * uGlow * (0.10 + 0.9 * pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.0));
-               #include <opaque_fragment>`
+               #include <opaque_fragment>
+               if (uPass > 0.5) gl_FragColor.a = vViewPosition.z;`
         );
     }
     s.fragmentShader = f;
@@ -316,7 +363,7 @@ export class Look {
   private loader: TextureLoader;
   private waiting: Promise<void>[] = [];
 
-  constructor(private readonly folder: string, private readonly anisotropy: number, private readonly seeThrough = true) {
+  constructor(private readonly folder: string, private readonly anisotropy: number) {
     this.loader = new TextureLoader();
   }
 
@@ -340,13 +387,13 @@ export class Look {
   /** Resolves when every picture asked for so far is in. */
   ready = (): Promise<unknown> => Promise.all(this.waiting);
 
-  material(name: string, u: PieceUniforms, cable: boolean, canCut: boolean): MeshPhysicalMaterial {
+  material(name: string, u: PieceUniforms, cable = false, canCut = false): MeshPhysicalMaterial {
     const s: Spec = SPECS[name] ?? { colour: '#ff00ff', rough: 0.5 };
     const m = new MeshPhysicalMaterial();
     m.name = name;
     const defines: Record<string, string> = {};
     const tuned: NonNullable<PatchOptions['tuned']> = { SOFT: 0 };
-    if (cable) defines.CABLE = '1';
+    if (cable) defines.TUBE = '1';
     if (s.tex) {
       m.map = this.texture(`${s.tex}_col.webp`, true);
       const orm = this.texture(`${s.tex}_orm.webp`, false);
@@ -374,11 +421,10 @@ export class Look {
       tuned.PRINT_RASTER = s.printed.raster;
       if (s.trans) {
         const arm = name.includes('arm');
-        m.color = new Color(arm ? '#79b2ea' : '#6fa9e2');
-        m.transmission = this.seeThrough ? (arm ? 0.36 : 0.56) : 0;
-        m.roughness = 0.27;
+        m.color = new Color(arm ? '#5b9fe0' : '#5297db');
+        m.roughness = 0.3;
         m.specularIntensity = 0.9;
-        tuned.SHELL_TINT = new Color(arm ? '#b9d6f0' : '#b7d3ea');
+        defines.SHELL = arm ? '0.20' : '0.36';
         tuned.SOFT = 0.35;
         tuned.CUT_COLOUR = new Color('#7db6ee');
       } else {
@@ -408,16 +454,16 @@ export class Look {
     return m;
   }
 
-  shadow(u: PieceUniforms, cable: boolean, thin: number): MeshDepthMaterial {
+  shadow(u: PieceUniforms, cable: boolean): MeshDepthMaterial {
     const m = new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide });
-    patch(m, u, 'rig-shadow', { defines: { ...(cable ? { CABLE: '1' } : {}), ...(thin ? { THIN: thin.toFixed(2) } : {}) } });
+    patch(m, u, 'rig-shadow', { defines: cable ? { TUBE: '1' } : {} });
     return m;
   }
 
-  /** The bench top: the backdrop itself, darkened where less light arrives. */
-  floor(u: PieceUniforms, inner: number, outer: number): MeshPhysicalMaterial {
-    const m = new MeshPhysicalMaterial({ color: 0xffffff, roughness: 1, specularIntensity: 0 });
-    patch(m, u, 'floor', { floor: true, defines: { FLOOR_IN: inner.toFixed(1), FLOOR_OUT: outer.toFixed(1) } });
+  /** The bench top. */
+  bench(u: PieceUniforms, wood: Texture): MeshPhysicalMaterial {
+    const m = new MeshPhysicalMaterial({ map: wood, roughness: 0.62, specularIntensity: 0.55 });
+    patch(m, u, 'floor', { floor: true, tuned: { SOFT: 0 } });
     return m;
   }
 
@@ -437,7 +483,7 @@ export function backdrop(): Mesh {
       uniform vec3 uBgIn, uBgOut; uniform vec4 uBgAt; uniform vec2 uBgSize;
       void main() {
         vec2 q = (gl_FragCoord.xy / uBgSize - uBgAt.xy) * vec2(uBgSize.x / uBgSize.y, 1.0) / uBgAt.zw;
-        gl_FragColor = vec4(mix(uBgIn, uBgOut, smoothstep(0.0, 1.0, length(q))), 1.0);
+        gl_FragColor = vec4(mix(uBgIn, uBgOut, smoothstep(0.0, 1.0, length(q))), 0.0);
       }`,
   });
   const q = new Mesh(new PlaneGeometry(2, 2), m);
@@ -522,4 +568,74 @@ export const averageMaterial = (): ShaderMaterial =>
     fragmentShader: 'varying vec2 vUv; uniform sampler2D now, sum; uniform float k; void main() { gl_FragColor = vec4(mix(texture2D(sum, vUv).rgb, min(texture2D(now, vUv).rgb, vec3(24.0)), k), 1.0); }',
   });
 
-export const V = (x: number, y: number, z: number) => new Vector3(x, y, z);
+/** Height of whatever is on top, seen from above, and its square. */
+export const heightMaterial = (u: PieceUniforms, cable: boolean): ShaderMaterial =>
+  new ShaderMaterial({
+    side: DoubleSide,
+    // the highest and the lowest point over each spot, in one go
+    blending: CustomBlending,
+    blendEquation: MaxEquation,
+    blendSrc: OneFactor,
+    blendDst: OneFactor,
+    depthTest: false,
+    depthWrite: false,
+    defines: cable ? { TUBE: 1 } : {},
+    uniforms: { uTube: stageUniforms.uTube, uRow: u.uRow },
+    vertexShader: `${TUBE}
+      varying float vZ;
+      void main() {
+        #ifdef TUBE
+          vec3 p = tubePoint();
+        #else
+          vec3 p = position;
+        #endif
+        vec4 w = modelMatrix * vec4(p, 1.0);
+        vZ = w.z;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: 'varying float vZ; void main() { float z = clamp(vZ, 0.0, 255.0) / 256.0; gl_FragColor = vec4(z, z * z, 1.0 - z, 1.0); }',
+  });
+
+export const WOOD_MM = 1024;
+/** Boards of pale beech, glued side by side. Painted once at the start. */
+export function wood(renderer: WebGLRenderer, fine: boolean): WebGLRenderTarget {
+  const t = new WebGLRenderTarget(fine ? 4096 : 2048, fine ? 2048 : 1024, { colorSpace: SRGBColorSpace, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, wrapS: MirroredRepeatWrapping, wrapT: MirroredRepeatWrapping, depthBuffer: false });
+  const m = new ShaderMaterial({
+    depthTest: false,
+    vertexShader: screenVertex,
+    fragmentShader: /* glsl */ `
+      varying vec2 vUv;
+      float h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+      float n2(vec2 x) { vec2 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+      float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * n2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+      void main() {
+        vec2 p = vUv * vec2(1024.0, 512.0);
+        float w = 64.0, row = floor(p.y / w), cut = h2(vec2(row, 3.0)) * 400.0, len = 460.0;
+        float col = floor((p.x + cut) / len); vec2 id = vec2(col, row);
+        float r1 = h2(id + 7.0), r2 = h2(id + 19.0);
+        vec2 q = vec2(p.x + r1 * 900.0, p.y + r2 * 700.0);
+        float bend = (fbm(q * vec2(0.004, 0.012)) - 0.5) * 26.0;
+        float ring = fbm(vec2(q.x * 0.0035, (q.y + bend) * (0.10 + 0.08 * r2)));
+        float lines = 0.5 + 0.5 * sin((q.y + bend * 1.6) * (0.9 + r1) + 6.0 * ring);
+        float fibre = fbm(vec2(q.x * 0.03, q.y * 2.6));
+        float pore = smoothstep(0.80, 0.95, n2(vec2(q.x * 0.16, q.y * 3.4))) * smoothstep(0.35, 0.7, n2(q * vec2(0.02, 0.2)));
+        vec3 light = vec3(0.70, 0.52, 0.345), dark = vec3(0.53, 0.355, 0.205);
+        float k = 0.55 * ring + 0.20 * lines * ring + 0.35 * (fibre - 0.4);
+        vec3 c = mix(light, dark, clamp(k, 0.0, 1.0));
+        c *= 0.90 + 0.20 * r1;
+        c = mix(c, c * vec3(1.03, 0.97, 0.90), r2);
+        c *= 1.0 - 0.22 * pore;
+        float e = min(fract(p.y / w), 1.0 - fract(p.y / w)) * w, e2 = min(fract((p.x + cut) / len), 1.0 - fract((p.x + cut) / len)) * len;
+        c *= mix(0.55, 1.0, smoothstep(0.0, 0.45, min(e, e2)));
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  });
+  const q = new Mesh(new PlaneGeometry(2, 2), m), was = renderer.getRenderTarget();
+  q.frustumCulled = false;
+  renderer.setRenderTarget(t);
+  renderer.render(q, new OrthographicCamera(-1, 1, 1, -1, 0, 1));
+  renderer.setRenderTarget(was);
+  q.geometry.dispose();
+  m.dispose();
+  return t;
+}

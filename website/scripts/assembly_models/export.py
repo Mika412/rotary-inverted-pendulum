@@ -1,14 +1,13 @@
-"""Write the rig for the website: geometry, materials, textures and the layout.
+"""Write the rig for the website: geometry, materials, textures, wires and the layout.
 
     uv run --no-project --python 3.13 --with bpy==5.3.1 --with numpy --with scipy --with opencv-python-headless python export.py
 
-public/assembly/rig.glb       every part and wire as a node named by its id, z up, metres
-public/assembly/loom.json     the encoder cable at four stages of the build, 1/100 mm
+public/assembly/rig.glb       every rigid part as a node named by its id, z up, metres, where it ends up
+public/assembly/wires.json    the centre line of every wire where it ends up, 1/100 mm
 public/assembly/*.webp        board artwork: _col colour, _orm (G roughness, B metal), _n normal
-src/assembly/rig.json         materials, cables and the board's netlist
+src/assembly/rig.json         materials, sizes and the board's netlist
 
-A wire carries its place along the route (0 to 1) in uv.x, so the viewer can draw
-it on, and move one end while the other stays put.
+The site sweeps the wires and grows the solder joints itself, because both move.
 """
 from __future__ import annotations
 
@@ -22,119 +21,100 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bpy
 from mathutils import Matrix
-from scipy.spatial import cKDTree
 
 import dims as D
 import lib
 import parts
+import tools
 import wires
-from lib import TEX, V, join, smooth_path, tube
+from lib import TEX, join, tube
 
 SITE = lib.REPO / "website"
 OUT, DATA = SITE / "public" / "assembly", SITE / "src" / "assembly"
-
-# cable: (route, what holds its start, what holds its end, start lets go over, end takes hold over)
-CABLES = {
-    "power-in": ("power-in", None, None, (0, 1), (0, 1)),
-    "shrink-plus": ("power-in", None, None, (0, 1), (0, 1)),
-    "power-switched": ("power-switched", "board", None, (.02, .55), (1, 2)),
-    "shrink-minus": ("shrink-minus", None, "board", (1, 2), (.2, 2.2)),
-    "gnd-board": ("gnd-board", None, "board", (1, 2), (.3, .97)),
-    "gnd-loop-1": ("gnd-loop-1", None, "board", (1, 2), (.12, .80)),
-    "gnd-loop-2": ("gnd-loop-2", None, "board", (1, 2), (.12, .80)),
-    **{f"coil-{c}": (f"coil-{c}", "motor", None, (.004, .085), (1, 2)) for c in D.RIBBON},
-}
+DROP = ("power-in", "power-switched", "shrink-plus", "shrink-minus", "gnd-board", "gnd-loop-1", "gnd-loop-2", "solder-side")
 
 
-LOOM_N = 240                                   # points along each wire of the encoder cable
+def arr(path):
+    return np.array([tuple(p) for p in path])
 
 
-def twist(mid, phase, start=0.0):
-    """Four wires wound round a centre line; phase[j] is where wire j starts."""
-    L, fr, R = wires.lengths(mid), lib.frames(mid), .72 * D.LOOM_OD
-    return [[p + a * (R * np.cos(f + 2 * np.pi * s / 12)) + b * (R * np.sin(f + 2 * np.pi * s / 12)) for p, (_, a, b), s in zip(mid, fr, L)] for f in phase]
+def arc(p):
+    return np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
 
 
-def fanned(wire, j, out):
-    """The free end, spread so the four bare tips do not touch."""
-    d = (wire[-1] - wire[-6]).normalized()
-    a = wire[-1] + d * 6 + out * ((j - 1.5) * 2.2)
-    return wire + smooth_path([wire[-1], a, a + d * 7 + out * ((j - 1.5) * 2.6)], .5)[1:]
+def even(p, n):
+    """n points at equal distances."""
+    s = arc(p)
+    t = np.linspace(0, s[-1], n)
+    return np.stack([np.interp(t, s, p[:, k]) for k in range(3)], 1)
 
 
-def aligned(ws):
-    """Resample four wires so that point i of each lies beside point i of the others: the cable then bends as one."""
-    paths = [np.array([tuple(p) for p in w]) for w in ws]
-    S = [np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] for p in paths]
+def aligned(ws, n):
+    """Resample wires that run together so that point i of each lies beside point i of the others."""
+    P = [arr(w) for w in ws]
+    S = [arc(p) for p in P]
     fine = [np.arange(0, s[-1], .2) for s in S]
-    pts = [np.stack([np.interp(f, s, p[:, k]) for k in range(3)], 1) for f, s, p in zip(fine, S, paths)]
-    knots = [0, *range(36, LOOM_N - 30, 8), LOOM_N - 1]
-    first = np.array(knots) / (LOOM_N - 1) * S[0][-1]
+    pts = [np.stack([np.interp(f, s, p[:, k]) for k in range(3)], 1) for f, s, p in zip(fine, S, P)]
+    knots = [0, *range(36, n - 30, 8), n - 1]
+    first = np.array(knots) / (n - 1) * S[0][-1]
     out = []
-    for f, s, p, q in zip(fine, S, paths, pts):
+    for f, s, p, q in zip(fine, S, P, pts):
         at, last = [0.0], None
         for x in first[1:-1]:
-            c = np.array([np.interp(x, S[0], paths[0][:, k]) for k in range(3)])
-            guess = x * s[-1] / S[0][-1] if last is None else last + 8 / (LOOM_N - 1) * S[0][-1]
+            c = np.array([np.interp(x, S[0], P[0][:, k]) for k in range(3)])
+            guess = x * s[-1] / S[0][-1] if last is None else last + 8 / (n - 1) * S[0][-1]
             near = np.abs(f - guess) < (18 if last is None else 4)
             near &= f > at[-1]
             last = f[near][np.argmin(np.linalg.norm(q[near] - c, axis=1))]
             at.append(last)
-        t = np.interp(np.arange(LOOM_N), knots, [*at, s[-1]])
+        t = np.interp(np.arange(n), knots, [*at, s[-1]])
         out.append(np.stack([np.interp(t, s, p[:, k]) for k in range(3)], 1))
     return out
 
 
-def loom(paths):
-    """Where the encoder cable lies as the build goes on. The viewer moves it from one to the next."""
-    names = ["vcc", "gnd", "scl", "sda"]
-    home = [paths[f"enc-{n}"][0] for n in names]
-    z = D.BOARD_Z - 2.6
-    out = {"home": home}
-
-    mid = smooth_path([V((-27.4, 21.5, 13.2)), V((-30.5, 26.5, 13.4)), V((-37, 33.0, 11.5)), V((-45, 38.0, z + .8)), V((-58, 39, z)), V((-72, 32, z)), V((-82, 18, z)), V((-86, 0, z)), V((-82, -16, z)), V((-72, -27, z)),
-                       V((-60, -30, z)), V((-50, -26, z)), V((-47, -17, z + .2)), V((-52, -9, z + .6))], .6)
-    tw = twist(mid, [2 * np.pi * j / 4 for j in range(4)])
-    out["bench"] = []
-    for j, n in enumerate(names):
-        h = V(D.hole(D.ENCODER[n.upper()][0]))
-        lead = smooth_path([h + V((0, 0, .3)), h + V((-.2, .3, 1.5)), h.lerp(tw[j][0], .5) + V((0, 0, 1.6)), tw[j][0], tw[j][3]], .5)[:-4]
-        out["bench"].append(fanned(lead + tw[j], j, V((.45, .9, 0))))
-
-    # the cable as finished, up to a height, then a free tail
-    for name, z_cut, tail in (
-        ("out", 44.0, [(-37.6, 36.6, 58), (-39.6, 35.4, 74), (-46.5, 33.6, 83.5), (-55.5, 31.0, 78), (-60.5, 28.5, 62), (-62.5, 26, 40), (-64, 22, 18), (-67, 14, 3.5), (-72, 2, -.6), (-74, -14, -1.0), (-70, -28, -1.0), (-60, -38, -1.0)]),
-        ("lid", 81.0, [(-.4, 28.6, 88), (-4.5, 31.4, 95.5), (-13, 36.5, 97), (-22, 43.5, 90), (-28, 50, 74), (-31.5, 53.5, 52), (-34, 55.5, 28), (-38, 58, 8), (-46, 60.5, -.6), (-58, 59, -1.0), (-68, 52, -1.0)]),
-    ):
-        cut = [next(i for i, p in enumerate(w) if p.z > z_cut) for w in home]
-        ends = [w[i] for w, i in zip(home, cut)]
-        c = sum(ends, V((0, 0, 0))) / 4
-        back = sum((w[i - 6] for w, i in zip(home, cut)), V((0, 0, 0))) / 4
-        mid = smooth_path([back, c, *map(V, tail)], .5)
-        k = min(range(len(mid)), key=lambda i: (mid[i] - c).length)
-        mid = mid[k:]
-        _, a, b = lib.frames(mid)[0]
-        phase = [np.arctan2((e - c).dot(b), (e - c).dot(a)) for e in ends]
-        tw = twist(mid, phase)
-        out[name] = [fanned(w[:i] + t[2:], j, V((.5, .8, 0)) if name == "out" else V((.8, -.4, 0))) for j, (w, i, t) in enumerate(zip(home, cut, tw))]
-    for k, ws in out.items():
-        print("loom", k, [round(wires.lengths(w)[-1]) for w in ws])
-    return {k: [np.round(w * 100).astype(int).ravel().tolist() for w in aligned(ws)] for k, ws in out.items()}
+def ribbon(paths, runs, a, b, n):
+    """The motor cable between two of its own points; None runs to that end."""
+    out = []
+    for c in D.RIBBON:
+        p, r = arr(paths[f"coil-{c}"][0]), runs[f"coil-{c}"]
+        i, j = (r.hank[0] if x == "in" else r.hank[1] if x == "out" else x for x in (a, b))
+        if a is None:                                     # plug to ribbon: the loose part has its own length per wire
+            k = round(n * .45)
+            out.append(np.r_[even(p[:r.first + 1], k)[:-1], even(p[r.first:j + 1], n - k + 1)])
+        else:
+            out.append(even(p[i:None if b is None else j + 1], n))
+    return out
 
 
-def along(o, path):
-    """Overwrite uv.x with the place along the route."""
-    p = np.array([tuple(q) for q in path])
-    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
-    me = o.data
-    co = np.empty(len(me.vertices) * 3); me.vertices.foreach_get("co", co)
-    _, i = cKDTree(p).query(co.reshape(-1, 3))
-    t = (s / s[-1])[i]
-    uv = me.uv_layers[0] if me.uv_layers else me.uv_layers.new(name="UVMap")
-    li = np.empty(len(me.loops), int); me.loops.foreach_get("vertex_index", li)
-    d = np.zeros(len(li) * 2); uv.data.foreach_get("uv", d)
-    d = d.reshape(-1, 2); d[:, 0] = t[li]
-    uv.data.foreach_set("uv", d.ravel())
+def cables(paths, runs):
+    """Every wire that hangs free at some moment: [(material, radius, points)] in the order they run together."""
+    P = {k: arr(v[0]) for k, v in paths.items()}
+    gp = P["shrink-minus"]
+    out = {
+        "power-in": [("pvc_red_p", D.POWER_OD / 2, even(P["power-in"], 120))],
+        "power-switched": [("pvc_black_p", D.POWER_OD / 2, even(P["power-switched"], 120))],
+        "encoder": [(f"pvc_{D.ENCODER[n][1]}", D.LOOM_OD / 2, p) for n, p in zip(("VCC", "GND", "SCL", "SDA"), aligned([paths[f"enc-{n}"][0] for n in ("vcc", "gnd", "scl", "sda")], 300))],
+    }
+    # the three ground leads run together inside the sleeve, up to the jack
+    for k, name in enumerate(("gnd-board", "gnd-loop-1", "gnd-loop-2")):
+        a = 2 * np.pi * k / 3
+        off = np.array([.62 * np.cos(a), 0, .62 * np.sin(a)])
+        stop = int(np.argmin(np.linalg.norm(gp - P[name][0], axis=1)))
+        s = arc(gp)
+        lead = gp[:max(2, stop)] + off * np.clip(s[:max(2, stop)] / 7, .35, 1)[:, None]
+        w = np.r_[lead, P[name][2:]]
+        out[name] = [("pvc_black", D.THIN_OD / 2, even(w, 90))]
+    out["motor-a"] = [(f"ribbon_{c}", wires.RIBBON_OD / 2, p) for c, p in zip(D.RIBBON, ribbon(paths, runs, None, "in", 130))]
+    out["motor-b"] = [(f"ribbon_{c}", wires.RIBBON_OD / 2, p) for c, p in zip(D.RIBBON, ribbon(paths, runs, "out", None, 90))]
+    return out
+
+
+def bounds(o):
+    v = np.empty(len(o.data.vertices) * 3)
+    o.data.vertices.foreach_get("co", v)
+    M = np.array(o.matrix_world)
+    p = v.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+    return [round(float(x), 2) for x in (*p.min(0), *p.max(0))]
 
 
 def textures(stems, longest=2048):
@@ -165,27 +145,26 @@ def main():
     lib.reset()
     lib.TUBE_TOL = .025
     OUT.mkdir(parents=True, exist_ok=True)
-    paths, _ = wires.routes()
+    paths, runs = wires.routes()
     P = parts.build()
     P["driver-drv8825"] = P.pop("driver")
     P["driver-tmc2209"] = parts.tmc2209()
     P["driver-tmc2209"].matrix_world = parts.driver_place()
     W = wires.build()
-    for n in ("vcc", "gnd", "scl", "sda"):                # the viewer sweeps these itself: they move as the build goes on
-        bpy.data.objects.remove(W.pop(f"enc-{n}"), do_unlink=True)
-    alt = wires.fixed("tmc2209")
-    W["solder-side-drv8825"] = W.pop("solder-side")
-    W["solder-side-tmc2209"] = alt.pop("solder-side")
-    for o in alt.values():
-        bpy.data.objects.remove(o, do_unlink=True)
-    for k, (route, *_) in CABLES.items():
-        along(W[k], paths[route][0])
-    for w in D.WIRES:
-        along(W[w["id"]], paths[w["id"]][0])
+    swept = [*DROP, *(w["id"] for w in D.WIRES), *(f"enc-{n.lower()}" for n in D.ENCODER), *(f"coil-{c}" for c in D.RIBBON)]
+    for n in swept:                                       # the site draws these
+        bpy.data.objects.remove(W.pop(n), do_unlink=True)
+    laps = []
+    for c in D.RIBBON:                                    # the tied part of the motor cable does not move by itself
+        i, j = runs[f"coil-{c}"].hank
+        laps.append(tube(f"lap-{c}", paths[f"coil-{c}"][0][i:j + 1], wires.RIBBON_OD / 2, bpy.data.materials[f"ribbon_{c}"], 10))
+    W["hank"] = join("hank", [*laps, W.pop("coil-tie")])
 
-    A = {**P, **W}
-    tris = {}
+    A = {**P, **W, **tools.build()}
+    tris, size = {}, {}
+    bpy.context.view_layer.update()
     for k, o in A.items():
+        size[k] = bounds(o)
         o.name = o.data.name = k
         o.matrix_world = Matrix.Scale(.001, 4) @ o.matrix_world
         o.data.calc_loop_triangles()
@@ -194,9 +173,11 @@ def main():
     for o in list(bpy.data.objects):
         if o not in keep:
             bpy.data.objects.remove(o, do_unlink=True)
+    ropes = cables(paths, runs)
     used = {m.name for o in A.values() for m in o.data.materials if m}
-    covers = {n: f"pvc_{D.ENCODER[n.upper()][1]}" for n in ("vcc", "gnd", "scl", "sda")}
-    used |= set(covers.values())                           # the site sweeps the encoder cable itself
+    used |= {m for r in ropes.values() for m, *_ in r} | {f"pvc_{w['colour']}" for w in D.WIRES} | {"tin", "solder", "shrink_red", "shrink_black"}
+    missing = used - set(lib.SPECS)
+    assert not missing, missing
     for m in bpy.data.materials:                          # the site builds its own materials: ship names only
         m.use_nodes = False
     f = OUT / "rig.glb"
@@ -205,22 +186,26 @@ def main():
                               export_draco_position_quantization=14, export_draco_normal_quantization=10, export_draco_texcoord_quantization=13)
     specs = {k: v for k, v in lib.SPECS.items() if k in used}
     tb = textures({s["tex"]: s["relief"] for s in specs.values() if "tex" in s})
-    lengths = {n: round(wires.lengths(p)[-1]) for n, (p, _) in paths.items()}
+    ints = lambda p: np.round(p * 100).astype(int).ravel().tolist()
+    (OUT / "wires.json").write_text(json.dumps({
+        "board": {w["id"]: {"cover": f"pvc_{w['colour']}", "r": D.HOOKUP_OD / 2, "core": .27, "bare": 1.75, "at": ints(even(arr(paths[w["id"]][0]), 72))} for w in D.WIRES},
+        "ropes": {k: [{"cover": m, "r": r, "at": ints(p)} for m, r, p in v] for k, v in ropes.items()},
+    }, separators=(",", ":")))
+    mm = lambda n: round(wires.lengths(paths[n][0])[-1])
     data = {
         "materials": specs,
-        "cables": {k: {"start": a, "end": b, "lets": x, "takes": y} for k, (_, a, b, x, y) in CABLES.items()},
-        "wires": [{"id": w["id"], "net": w["net"], "from": w["a"], "to": w["b"], "colour": w["colour"], "seen": w["seen"], "mm": lengths[w["id"]]} for w in D.WIRES],
+        "size": size,
+        "wires": [{"id": w["id"], "net": w["net"], "from": w["a"], "to": w["b"], "colour": w["colour"], "seen": w["seen"], "mm": mm(w["id"])} for w in D.WIRES],
         "bridges": {"both": D.BRIDGES, "drv8825": D.BRIDGES_DRV8825, "tmc2209": D.BRIDGES_TMC2209},
-        "encoder": {n: {"hole": h, "colour": c, "mm": lengths[f"enc-{n.lower()}"]} for n, (h, c) in D.ENCODER.items()},
+        "encoder": {n: {"hole": h, "colour": c, "mm": mm(f"enc-{n.lower()}"), "tab": [round(v, 3) for v in (parts.arm_frame() @ lib.V(wires.enc_end(n)))]} for n, (h, c) in D.ENCODER.items()},
         "motor": D.COILS, "jack": D.JACK_LEADS,
         "board": [round(v, 3) for v in (*D.hole("A1"), D.PITCH)],
-        "loom": {"radius": D.LOOM_OD / 2, "points": LOOM_N, "wires": ["vcc", "gnd", "scl", "sda"], "covers": covers},
-        "mm": {"axis": [D.PEND_X, 0, D.AXIS_Z], "arm": D.ARM_Z, "armZero": D.ARM_ZERO, "seam": D.LID_Z, "floor": D.FLOOR_TOP},
+        "mm": {"axis": [D.PEND_X, 0, D.AXIS_Z], "arm": D.ARM_Z, "armZero": D.ARM_ZERO, "seam": D.LID_Z, "floor": D.FLOOR_TOP, "wall": [D.WALL_IN, D.WALL_OUT], "pcb": D.PCB_T, "boss": D.LID_BOSS, "ledge": D.PLATE_Z,
+               "jack": [D.BACK_PANEL["jack"][0], D.JACK["seat_y"], D.BACK_PANEL["jack"][1]], "switch": [D.BACK_PANEL["switch"][0], D.WALL_OUT, D.BACK_PANEL["switch"][1]], "usb": D.BACK_PANEL["usb"], "hold": tools.HOLD_Z},
     }
     DATA.mkdir(parents=True, exist_ok=True)
-    (OUT / "loom.json").write_text(json.dumps(loom(paths), separators=(",", ":")))
     (DATA / "rig.json").write_text(json.dumps(data, indent=1) + "\n")
-    print("rig.glb", round(f.stat().st_size / 1e6, 2), "MB; textures", round(tb / 1e6, 2), "MB;", sum(tris.values()), "triangles")
+    print("rig.glb", round(f.stat().st_size / 1e6, 2), "MB; textures", round(tb / 1e6, 2), "MB;", sum(tris.values()), "triangles; wires", round((OUT / "wires.json").stat().st_size / 1e3), "kB")
     for k, n in sorted(tris.items(), key=lambda q: -q[1])[:14]:
         print(f"  {k:22s}{n}")
 

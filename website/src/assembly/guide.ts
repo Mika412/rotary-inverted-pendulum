@@ -150,7 +150,7 @@ export function mountGuide(root: HTMLElement): void {
     if (!stage || playing) return;
     tagBox.parentElement!.hidden = false;
     for (const { at, dot } of marks) {
-      const p = stage.project({ at });
+      const p = stage.project({ at, on: 'protoboard' });
       dot.setAttribute('cx', String(p.x));
       dot.setAttribute('cy', String(p.y));
     }
@@ -426,12 +426,17 @@ export function mountGuide(root: HTMLElement): void {
         base: base.replace(/\/?$/, '/'),
         driver,
         theme: theme(),
-        reducedMotion: reduced.matches,
+        get reducedMotion() { return reduced.matches; },
         onFrame: () => layout(),
         onPick: pick,
         onProgress: (done) => (progress.value = done),
       });
-      await made.load();
+      try {
+        await made.load();
+      } catch (error) {
+        made.dispose();
+        throw error;
+      }
       if (disposed) return made.dispose();
       stage = made;
       // The reader may have changed things while the model was loading.
