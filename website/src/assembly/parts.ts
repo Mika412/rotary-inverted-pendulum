@@ -34,10 +34,6 @@ export const PARTS: Record<string, PartInfo> = {
   bearing: { name: '608 bearing', spec: '8 x 22 x 7 mm. A shielded 608ZZ or a skate bearing, not the rubber-sealed 608RS.', pieces: ['bearing'] },
   encoder: { name: 'AS5600 encoder', spec: 'Magnetic angle sensor, 12-bit, I²C.', pieces: ['as5600'] },
   'encoder-plugs': { name: 'Encoder sockets', spec: 'Female headers on the end of the cable: three-way for power, four-way for data.', pieces: ['encoder-socket-power', 'encoder-socket-i2c'] },
-  iron: { name: 'Soldering iron', spec: 'Any iron with a fine tip.', pieces: ['iron', 'iron-rest'] },
-  solder_wire: { name: 'Solder', spec: 'Thin rosin-core solder, below 1 mm.', pieces: ['solder-spool', 'feed'] },
-  holder: { name: 'Board holder', spec: 'Holds the board by its short edges and turns it over. Optional: anything that keeps the board still will do.', pieces: ['holder', 'jaw-left', 'jaw-right'] },
-  screwdriver: { name: 'Small screwdriver', spec: 'For the trimmer on the driver.', pieces: ['screwdriver'] },
   magnet: { name: 'Magnet', spec: 'Small disc magnetised across its width. Comes with the encoder.', pieces: ['magnet'] },
 };
 

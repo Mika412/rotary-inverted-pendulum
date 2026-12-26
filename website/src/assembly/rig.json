@@ -876,88 +876,6 @@
    "coatRough": 0.1,
    "ior": 1.5,
    "sss": 0.1
-  },
-  "iron_grip": {
-   "colour": "#1b1c1f",
-   "rough": 0.55,
-   "metal": 0.0,
-   "coatRough": 0.1,
-   "ior": 1.5,
-   "bump": [
-    0.6,
-    0.02
-   ]
-  },
-  "iron_body": {
-   "colour": "#2a2c30",
-   "rough": 0.38,
-   "metal": 0.0,
-   "coat": 0.2,
-   "coatRough": 0.3,
-   "ior": 1.5
-  },
-  "iron_steel": {
-   "colour": "#b9bcc0",
-   "rough": 0.3,
-   "metal": 1.0,
-   "coatRough": 0.1,
-   "ior": 1.5
-  },
-  "iron_tip": {
-   "colour": "#8f9296",
-   "rough": 0.42,
-   "metal": 1.0,
-   "coatRough": 0.1,
-   "ior": 1.5
-  },
-  "iron_screen": {
-   "colour": "#0a0f14",
-   "rough": 0.1,
-   "metal": 0.0,
-   "coat": 1.0,
-   "coatRough": 0.05,
-   "ior": 1.5
-  },
-  "rest_foot": {
-   "colour": "#34373c",
-   "rough": 0.5,
-   "metal": 0.0,
-   "coatRough": 0.1,
-   "ior": 1.5,
-   "bump": [
-    0.8,
-    0.02
-   ]
-  },
-  "spool": {
-   "colour": "#2f6fb0",
-   "rough": 0.4,
-   "metal": 0.0,
-   "coat": 0.2,
-   "coatRough": 0.3,
-   "ior": 1.5
-  },
-  "driver_grip": {
-   "colour": "#c8372d",
-   "rough": 0.35,
-   "metal": 0.0,
-   "coat": 0.35,
-   "coatRough": 0.2,
-   "ior": 1.5
-  },
-  "driver_cap": {
-   "colour": "#202226",
-   "rough": 0.5,
-   "metal": 0.0,
-   "coatRough": 0.1,
-   "ior": 1.5
-  },
-  "holder_alu": {
-   "colour": "#a9adb2",
-   "rough": 0.36,
-   "metal": 1.0,
-   "coatRough": 0.1,
-   "ior": 1.5
   }
  },
  "size": {
@@ -1272,62 +1190,6 @@
    23.73,
    -17.04,
    36.28
-  ],
-  "iron": [
-   -8.0,
-   -8.0,
-   0.0,
-   8.15,
-   8.0,
-   131.0
-  ],
-  "iron-rest": [
-   -23.0,
-   -35.0,
-   0.0,
-   23.0,
-   35.0,
-   44.53
-  ],
-  "solder-spool": [
-   -21.0,
-   -21.0,
-   0.0,
-   21.0,
-   26.7,
-   26.0
-  ],
-  "screwdriver": [
-   -5.2,
-   -5.2,
-   -0.1,
-   5.2,
-   5.2,
-   93.5
-  ],
-  "holder": [
-   -57.5,
-   -28.0,
-   -42.0,
-   57.5,
-   28.0,
-   7.5
-  ],
-  "jaw-left": [
-   -39.5,
-   -10.0,
-   -4.5,
-   -28.3,
-   10.0,
-   4.5
-  ],
-  "jaw-right": [
-   28.3,
-   -10.0,
-   -4.5,
-   39.5,
-   10.0,
-   4.5
   ]
  },
  "wires": [
@@ -1665,7 +1527,6 @@
   "usb": [
    -25.42,
    25.0
-  ],
-  "hold": 42.0
+  ]
  }
 }

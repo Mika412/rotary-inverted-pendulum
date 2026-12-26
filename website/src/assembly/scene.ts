@@ -1,8 +1,8 @@
 /**
  * The 3D stage: one workbench, one lamp, one camera.
  *
- * `build.ts` says where every part is at every moment, `cables.ts` how the wires
- * hang, `look.ts` what things are made of. This file moves time forwards or
+ * `story.ts` says where every part is at every moment, `cables.ts` how the wires
+ * lie, `look.ts` what things are made of. This file moves time forwards or
  * backwards, owns the camera and the pointer, and draws. The two shadow pictures
  * are drawn again only when something has moved. Once all is still, slightly
  * shifted frames are averaged into a clean picture and drawing stops, so an idle
@@ -41,9 +41,10 @@ import {
 } from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { makeBuild, type Build, type Joint, type WireFile } from './build.ts';
-import { Cables } from './cables.ts';
-import { averageMaterial, backdrop, backdropLight, finalMaterial, heightMaterial, Look, pieceUniforms, stageUniforms, studio, wood, WOOD_MM, type PieceUniforms } from './look.ts';
+import type { Build, Joint, WireFile } from './build.ts';
+import { makeStory } from './story.ts';
+import { Cables, type Motion } from './cables.ts';
+import { averageMaterial, backdrop, backdropLight, finalMaterial, heightMaterial, Look, pieceUniforms, stageUniforms, studio, type PieceUniforms } from './look.ts';
 import { PART_OF } from './parts.ts';
 import { STEPS } from './steps.ts';
 import { ease, v3, type View } from './timeline.ts';
@@ -115,7 +116,6 @@ export class Stage {
   private build!: Build;
   private file!: WireFile;
   private cables!: Cables;
-  private rest: Record<string, Record<string, number[]>> = {};
   private table!: DataTexture;
   private beads!: { domes: InstancedMesh; bars: InstancedMesh; list: Joint[] };
 
@@ -125,8 +125,6 @@ export class Stage {
   private time = 0;
   /** `to` and `rate` ask the timeline each time, because the other driver has another one. */
   private play: { to(): number; rate(): number; done(): void; back: boolean } | null = null;
-  /** Seconds that wires still get to come to rest. */
-  private settling = 0;
   private toy: Toy | null = null;
   /** How far the arm and the pendulum are turned by it, and their way back when it is over. */
   private turned = { arm: 0, swing: 0 };
@@ -154,7 +152,6 @@ export class Stage {
   /** Pixels while moving, as a share of those at rest. */
   private scale = 0.8;
   private room?: WebGLRenderTarget;
-  private planks?: WebGLRenderTarget;
   private moving!: WebGLRenderTarget;
   private frame!: WebGLRenderTarget;
   private hint!: WebGLRenderTarget;
@@ -223,34 +220,28 @@ export class Stage {
       if (!r.ok) throw new Error(`assembly: ${name}.json did not load`);
       return r.json() as Promise<T>;
     };
-    const [gltf, file, rest] = await Promise.all([
+    const [gltf, file, motion] = await Promise.all([
       loader.loadAsync(`${base}assembly/rig.glb`, (e) => this.opts.onProgress(0.85 * Math.min(1, e.loaded / (e.total || 1.4e6)))),
       json<WireFile>('wires'),
-      json<Record<string, Record<string, number[]>>>('rest'),
+      json<Motion>('motion'),
     ]);
     draco.dispose();
     this.file = file;
-    this.rest = rest;
-    this.build = makeBuild(file, this.driver);
-    this.cables = new Cables(this.build, file);
+    this.build = makeStory(file, this.driver);
+    this.cables = new Cables(this.build, file, motion);
 
     const scale = new Matrix4().makeScale(1000, 1000, 1000);
     for (const node of [...gltf.scene.children]) {
       node.updateMatrix();
       this.add(node.name, node, scale.clone().multiply(node.matrix));
     }
-    const stick = new Mesh(new CylinderGeometry(0.45, 0.45, 62, 10).rotateX(Math.PI / 2).translate(0, 0, 31));
-    stick.material = this.named('solder');
-    this.add('feed', stick, new Matrix4());
     this.wires();
     this.solder();
-    this.floor();
-    const uv = this.bench.geometry.getAttribute('uv'), p = this.bench.geometry.getAttribute('position');
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) / WOOD_MM + 0.37, p.getY(i) / (WOOD_MM / 2) + 0.21);
+    this.bench.material = this.look.bench(pieceUniforms());
     this.opts.onProgress(0.92);
     await this.look.ready();
     this.light();
-    this.jump(this.build.time.spans[0].t1, STEPS[0].id);
+    this.jump(this.build.time.spans[0].t1);
     this.place();
     this.shade(-1);
     this.gl.setRenderTarget(this.moving);                   // programs differ between a target and the screen
@@ -258,21 +249,6 @@ export class Stage {
     this.opts.onProgress(1);
     this.ready = true;
     this.wake();
-  }
-
-  /** The bench top is painted on the graphics card, so it is lost with the context. */
-  private floor(): void {
-    this.planks?.dispose();
-    if (this.planks) (this.bench.material as Material).dispose();
-    this.planks = wood(this.gl, !this.low);
-    this.bench.material = this.look.bench(pieceUniforms(), this.planks.texture);
-  }
-
-  /** A bare material that only carries the name of the real one. */
-  private named(name: string): Material {
-    const m = new Mesh().material as Material;
-    m.name = name;
-    return m;
   }
 
   private add(id: string, node: Object3D, home: Matrix4): void {
@@ -331,7 +307,7 @@ export class Stage {
     });
   }
 
-  /** Solder joints: domes over the holes, bars between them. They grow as the iron reaches them. */
+  /** Solder joints: domes over the holes, bars between them. They grow as the solder runs onto them. */
   private solder(): void {
     if (this.beads) for (const m of [this.beads.domes, this.beads.bars]) { this.world.remove(m); m.geometry.dispose(); (m.material as Material).dispose(); m.dispose(); }
     const list = this.build.joints;
@@ -348,18 +324,15 @@ export class Stage {
     this.beads = { domes: make(dome, list.filter((j) => !j.to).length), bars: make(bar, list.filter((j) => j.to).length), list };
   }
 
-  /** Until then the box is empty and its walls have nothing to show. */
-  private get boxed(): number { return this.build.time.spans.find((x) => x.id === 'board-in')!.t0; }
 
   // --- time --------------------------------------------------------------------
 
   private span = (i: number) => this.build.time.spans.find((s) => s.id === STEPS[i].id)!;
 
   /** Everything at rest at a moment, without playing up to it. */
-  private jump(t: number, id: string): void {
+  private jump(t: number): void {
     this.time = t;
-    this.cables.reset(t, this.rest[id]);
-    this.settling = 0.3;
+    this.cables.place(t);
     this.stirred = true;
     this.view = this.track(t);
     this.own = false;
@@ -385,18 +358,17 @@ export class Stage {
     this.step = to;
     if (!o.animate || this.opts.reducedMotion) {
       this.unfold();
-      this.jump(end, STEPS[to].id);
+      this.jump(end);
       this.begin();
       this.wake();
       return new Promise((done) => requestAnimationFrame(() => done()));
     }
-    const back = end < this.time, start = this.span(to).t0, far = Math.abs(end - this.time);
+    const back = end < this.time, far = Math.abs(end - this.time);
     // Forwards a step plays as it is done by hand. Backwards, and over several steps at once, time runs fast.
     const quick = far / Math.min(2.6, 0.7 + far / 22);
-    const next = to === from + 1 || to === from, leap = back || !next || this.time < start - 0.05;
-    if (leap) this.cables.leadTo(null);
-    const rate = () => (back ? -quick : next ? (this.time < this.span(to).t0 - 0.05 ? 9 : this.cables.led ? 0 : 1) : Math.max(quick, 1));
-    return this.run(() => this.span(to).t1, rate, back, leap ? STEPS[to].id : undefined);
+    const next = to === from + 1 || to === from;
+    const rate = () => (back ? -quick : next ? (this.time < this.span(to).t0 - 0.05 ? 9 : 1) : Math.max(quick, 1));
+    return this.run(() => this.span(to).t1, rate, back);
   }
 
   /** Play the current step again from its start. */
@@ -404,20 +376,18 @@ export class Stage {
     const at = this.step, s = this.span(at), end = () => this.span(at).t1, before = () => (at > 0 ? this.span(at - 1).t1 : 0);
     this.play?.done();
     this.stop();
-    if (this.opts.reducedMotion) { this.unfold(); this.jump(s.t1, s.id); this.begin(); this.wake(); return Promise.resolve(); }
+    if (this.opts.reducedMotion) { this.unfold(); this.jump(s.t1); this.begin(); this.wake(); return Promise.resolve(); }
     if (s.t1 - s.t0 < 0.01) return this.run(end, () => 9, false);
     const quick = Math.max(2, (s.t1 - before()) / 0.9), turn = ++this.replays;
-    this.cables.leadTo(null);
-    return this.run(before, () => -quick, true, at > 0 ? STEPS[at - 1].id : undefined, false).then(() => {
+    return this.run(before, () => -quick, true, false).then(() => {
       if (turn !== this.replays || this.play || this.step !== at || this.gone) return;
-      return this.run(end, () => (this.cables.led ? 0 : 1), false);
+      return this.run(end, () => 1, false);
     });
   }
 
   private replays = 0;
 
-  /** `rest`: the step whose stored wires it ends in, where they cannot find the way by themselves. */
-  private run(to: () => number, rate: () => number, back: boolean, rest?: string, last = true): Promise<void> {
+  private run(to: () => number, rate: () => number, back: boolean, last = true): Promise<void> {
     if (this.own || this.join) this.join = { from: this.view, t: 0, time: 0.9 };
     this.own = false;
     return new Promise((done) => {
@@ -425,8 +395,6 @@ export class Stage {
         to, rate, back,
         done: () => {
           this.play = null;
-          this.settling = 1.4;
-          if (rest && this.time === to()) this.cables.leadTo(this.rest[rest]);
           if (last) this.begin();
           done();
         },
@@ -437,8 +405,7 @@ export class Stage {
 
   /** The finished machine moves in some steps. */
   private begin(): void {
-    const kind = STEPS[this.step].play;
-    this.toy = kind && !this.opts.reducedMotion ? new Toy(kind) : null;
+    this.toy = STEPS[this.step].play && !this.opts.reducedMotion ? new Toy() : null;
   }
   /** Put an end to that. The arm and the pendulum go back the way a hand would bring them. */
   private stop(): void {
@@ -470,6 +437,8 @@ export class Stage {
       const by = p.rate() * dt;
       const to = p.to();
       this.time = p.back ? Math.max(to, this.time + by) : Math.min(to, this.time + by);
+      // nothing is taken apart before the arm and the pendulum are back in the middle
+      if (this.fold && p.back) this.time = Math.max(this.time, this.span(STEPS.length - 1).t0);
       if (this.time === to) p.done();
     }
     const f = this.fold;
@@ -479,21 +448,13 @@ export class Stage {
       if (f.t >= 1) this.unfold();
       else this.pose(f.arm * k, f.swing * k);
       moving = true;
-    } else if (this.toy) {
-      if (!this.toy.done) {
-        this.toy.step(dt);
-        this.pose(this.toy.arm, this.toy.swing);
-        moving = true;
-        this.settling = 0.8;
-      } else if (!this.toy.holds) this.toy = null;
-    }
-    if (this.cables.led) moving = true;
-    if (this.settling > -3) {                                 // a wire that still swings gets a little longer
-      this.settling -= dt;
-      moving = moving || this.cables.speed > 4;
+    } else if (this.toy && !this.toy.done) {
+      this.toy.step(dt);
+      this.pose(this.toy.arm, this.toy.swing);
+      moving = true;
     }
     if (moving || this.stirred) {
-      this.cables.step(this.time, Math.max(1 / 240, dt));
+      this.cables.place(this.time, (this.turned.arm * 180) / Math.PI);
       this.stirred = true;
     }
     return moving;
@@ -511,14 +472,13 @@ export class Stage {
     this.driver = d;
     if (!this.build) return;
     const old = this.build.time.spans.find((s) => this.time <= s.t1 + 1e-6)!, k = old.t1 > old.t0 ? (this.time - old.t0) / (old.t1 - old.t0) : 1;
-    this.build = makeBuild(this.file, d);
+    this.build = makeStory(this.file, d);
     this.cables.setBuild(this.build);
     this.pose(this.turned.arm, this.turned.swing);
     const now = this.build.time.spans.find((s) => s.id === old.id)!;
     this.time = now.t0 + k * (now.t1 - now.t0);
     this.solder();
     this.stirred = true;
-    this.settling = 0.3;
     this.wake();
   }
 
@@ -527,11 +487,11 @@ export class Stage {
     this.theme = t;
     const e = this.exposure();
     this.final.uniforms.exposure.value = e;
-    stageUniforms.uBgIn.value.copy(backdropLight(t === 'dark' ? '#4a525c' : '#fbfcfd', e));
-    stageUniforms.uBgOut.value.copy(backdropLight(t === 'dark' ? '#1c2026' : '#dce2e8', e));
+    stageUniforms.uBgIn.value.copy(backdropLight(t === 'dark' ? '#2b2e33' : '#4b4f56', e));
+    stageUniforms.uBgOut.value.copy(backdropLight(t === 'dark' ? '#15171a' : '#2a2d32', e));
     const k = t === 'dark' ? 0.36 : 0.62;
     stageUniforms.uAmbient.value.set('#eef4ff').multiplyScalar(k);
-    stageUniforms.uFloorLight.value.set('#d9b184').multiplyScalar(k * 0.62);
+    stageUniforms.uFloorLight.value.set('#7d828a').multiplyScalar(k * 0.62);
     this.lamp.color.set('#fff1e0');
     this.lamp.intensity = Math.PI * (t === 'dark' ? 0.86 : 0.98);
     if (changed && this.ready) this.light();
@@ -576,6 +536,7 @@ export class Stage {
   private place(): void {
     const t = this.time, T = this.build.time, M = new Matrix4(), one = new Vector3(1, 1, 1);
     for (const p of this.pieces.values()) {
+      if (!T.legs.has(p.id)) { p.node.visible = false; continue; }
       const o = this.cables.pose(p.id, t);
       p.node.matrix.compose(o.p, o.q, one).multiply(p.home);
       p.node.matrixWorldNeedsUpdate = true;
@@ -707,9 +668,8 @@ export class Stage {
 
   /** What lies inside the box, small and without the shell, for the shell to let through. */
   private peek(): void {
-    const empty = this.time < this.boxed;
-    stageUniforms.uHintOn.value = this.plain || empty ? 0 : 1;
-    if (this.plain || empty) return;
+    stageUniforms.uHintOn.value = this.plain ? 0 : 1;
+    if (this.plain) return;
     const shell = SHELL.map((id) => this.pieces.get(id)!.node);
     for (const s of shell) s.visible = false;
     this.hide(true, false);
@@ -883,7 +843,7 @@ export class Stage {
   private pointer(): void {
     const el = this.canvas, on = { signal: this.abort.signal };
     // Phones take the graphics context away from pages in the background. Three rebuilds the rest by itself.
-    el.addEventListener('webglcontextrestored', () => { if (this.ready) { this.light(); this.floor(); } this.stirred = true; this.wake(); }, on);
+    el.addEventListener('webglcontextrestored', () => { if (this.ready) this.light(); this.stirred = true; this.wake(); }, on);
     let travelled = 0, began = 0, stamp = 0;
     const grab = () => { this.own = true; this.join = null; };
     el.style.touchAction = 'none';
@@ -999,7 +959,6 @@ export class Stage {
     this.look.dispose();
     this.table?.dispose();
     this.room?.dispose();
-    this.planks?.dispose();
     for (const t of [this.moving, this.frame, this.hint, this.sky, ...this.sum]) t.dispose();
     this.gl.dispose();
   }

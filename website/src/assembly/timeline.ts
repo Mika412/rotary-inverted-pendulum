@@ -23,7 +23,7 @@ export function turned(x = 0, y = 0, z = 0): Quaternion {
 }
 export const pose = (p: P3 = [0, 0, 0], q = new Quaternion()): Pose => ({ p: v3(p), q: q.clone() });
 export const compose = (a: Pose, b: Pose): Pose => ({ p: b.p.clone().applyQuaternion(a.q).add(a.p), q: a.q.clone().multiply(b.q) });
-export function inverse(a: Pose): Pose {
+function inverse(a: Pose): Pose {
   const q = a.q.clone().invert();
   return { p: a.p.clone().negate().applyQuaternion(q), q };
 }
@@ -43,23 +43,14 @@ export interface Move {
   to?: Pose;
   /** It comes in from this far off, in a straight line, in the parent's frame. */
   from?: P3;
-  /** It first leaves its old place in a straight line, by this much, in world space. */
-  out?: P3;
   /** How high it is lifted off before it travels. */
   lift?: number;
   /** Seconds. */
   time?: number;
-  /** Starts this long after the clock instead of at it. */
-  after?: number;
-  /** Points its middle passes through on the way, in world space. */
-  via?: P3[];
-  /** Share of the way by which it has turned to its new angle. */
-  turnBy?: number;
 }
 
-/** Which way a rope is held: near its place in the rig, along a path on the bench, or not at all. */
-export interface Dress { t0: number; t1: number; a: number; b: number; frame: string | null; shape: 'home' | 'bench'; k: number; wave: number; rise?: number }
-export interface Grip { t0: number; t1: number; to: number }
+/** Part of a rope (a to b along it) drawn towards its place in `frame`, moved up or down by `rise`, as strongly as `k`. */
+export interface Dress { t0: number; t1: number; a: number; b: number; frame: string; k: number; rise: number }
 export interface Shot { t: number; view: View; time: number }
 export interface View { yaw: number; pitch: number; at: P3; size: number }
 export interface Span { id: string; t0: number; t1: number }
@@ -70,12 +61,9 @@ export class Timeline {
   readonly centres = new Map<string, Vector3>();
   readonly ramps = new Map<string, Ramp[]>();
   readonly dresses = new Map<string, Dress[]>();
-  readonly grips = new Map<string, Grip[]>();
   readonly shots: Shot[] = [];
   /** Turns added on top, in the frame of the finished rig: the arm moved by hand, the pendulum swinging. */
   readonly extra = new Map<string, Pose>();
-  /** Where loose ends really are. */
-  readonly live = new Map<string, Pose>();
   readonly spans: Span[] = [];
 
   /** A part or a group, and the point of it that travels in a smooth line. */
@@ -87,20 +75,13 @@ export class Timeline {
   step(id: string, body: () => void): void {
     const t0 = this.clock;
     body();
-    // a step is over when everything in it has come to rest, the tools too
-    for (const all of [this.legs, this.ramps, this.dresses, this.grips]) for (const list of all.values()) this.clock = Math.max(this.clock, list[list.length - 1]?.t1 ?? 0);
+    // a step is over when everything in it has come to rest
+    for (const all of [this.legs, this.ramps, this.dresses]) for (const list of all.values()) this.clock = Math.max(this.clock, list[list.length - 1]?.t1 ?? 0);
     this.spans.push({ id, t0, t1: this.clock });
     this.clock += 0.001;
   }
 
   wait(s: number): void { this.clock += s; }
-  /** Everything in here starts together; the clock goes on when the last one ends. */
-  together(...what: (() => void)[]): void {
-    const t = this.clock;
-    let end = t;
-    for (const f of what) { this.clock = t; f(); end = Math.max(end, this.clock); }
-    this.clock = end;
-  }
   look(view: View, time = 1.1): void { this.shots.push({ t: this.clock, view, time }); }
 
   private leg(id: string, t: number): Leg {
@@ -118,11 +99,10 @@ export class Timeline {
     const l = this.leg(id, t), more = this.extra.get(id);
     let own = l.at(l.t1 > l.t0 ? clamp((t - l.t0) / (l.t1 - l.t0)) : 1);
     if (more) own = compose(own, more);
-    const out = seen && this.live.get(id) || (l.parent === null ? own : compose(this.at(l.parent, t, seen), own));
+    const out = l.parent === null ? own : compose(this.at(l.parent, t, seen), own);
     seen?.set(id, out);
     return out;
   }
-  parent = (id: string, t: number) => this.leg(id, t).parent;
   /** Is the part, or what it is fixed to, on its way? */
   moving(id: string, t: number): boolean {
     const l = this.leg(id, t);
@@ -130,7 +110,7 @@ export class Timeline {
   }
 
   move(id: string, m: Move = {}): void {
-    const t0 = this.clock + (m.after ?? 0), time = m.time ?? 0.8;
+    const t0 = this.clock, time = m.time ?? 0.8;
     const parent = m.parent === undefined ? this.leg(id, t0).parent : m.parent;
     const frame = parent === null ? pose() : this.at(parent, t0);
     const back = inverse(frame);
@@ -140,36 +120,29 @@ export class Timeline {
     const up = new Vector3(0, 0, 1).applyQuaternion(back.q);
     const inn = m.from ? v3(m.from) : new Vector3();
     const near = e.clone().add(inn);
-    const lift = m.lift ?? 26, off = m.out ? v3(m.out).applyQuaternion(back.q) : new Vector3();
-    const way = [a.clone().add(off), ...(m.via ?? []).map((p) => apply(back, v3(p))), near];
+    const lift = m.lift ?? 26;
     // One smooth line: it leaves upwards and arrives along the way it goes in.
-    const pieces: Vector3[][] = [];
-    const slope = (i: number): Vector3 => {
-      if (i === 0) return off.lengthSq() > 0 ? off.clone().normalize().multiplyScalar(Math.max(off.length(), lift * 1.6)) : up.clone().multiplyScalar(lift * 2.4);
-      if (i === way.length - 1) return inn.lengthSq() > 0 ? inn.clone().normalize().multiplyScalar(-Math.max(inn.length(), lift * 1.6)) : up.clone().multiplyScalar(-lift * 2.0);
-      return way[i + 1].clone().sub(way[i - 1]).multiplyScalar(0.5);
-    };
-    for (let i = 0; i + 1 < way.length; i++) pieces.push([way[i], way[i].clone().addScaledVector(slope(i), 1 / 3), way[i + 1].clone().addScaledVector(slope(i + 1), -1 / 3), way[i + 1]]);
+    const leave = up.clone().multiplyScalar(lift * 2.4);
+    const arrive = inn.lengthSq() > 0 ? inn.clone().normalize().multiplyScalar(-Math.max(inn.length(), lift * 1.6)) : up.clone().multiplyScalar(-lift * 2.0);
+    const p1 = a.clone().addScaledVector(leave, 1 / 3), p2 = near.clone().addScaledVector(arrive, -1 / 3);
     const line: Vector3[] = [];
-    for (const [p0, p1, p2, p3] of pieces) {
-      for (let k = line.length ? 1 : 0; k <= 24; k++) {
-        const s = k / 24, r = 1 - s;
-        line.push(p0.clone().multiplyScalar(r * r * r).addScaledVector(p1, 3 * r * r * s).addScaledVector(p2, 3 * r * s * s).addScaledVector(p3, s * s * s));
-      }
+    for (let k = 0; k <= 24; k++) {
+      const s = k / 24, r = 1 - s;
+      line.push(a.clone().multiplyScalar(r * r * r).addScaledVector(p1, 3 * r * r * s).addScaledVector(p2, 3 * r * s * s).addScaledVector(near, s * s * s));
     }
     // going in takes its time
     const run = [0];
     for (let i = 1; i < line.length; i++) run.push(run[i - 1] + line[i].distanceTo(line[i - 1]));
-    const travel = run[run.length - 1], entry = inn.length(), leave = off.length() * 1.6, total = leave + travel + entry * 2.2;
+    const travel = run[run.length - 1], entry = inn.length(), total = travel + entry * 2.2;
     const still = total < 1e-6;
     const q0 = start.q.clone(), q1 = end.q.clone();
-    const lead = still ? 0 : leave / total, share = still ? 1 : travel / total, by = m.turnBy ?? 0.92;
+    // it has turned to its new angle shortly before it arrives
+    const share = still ? 1 : travel / total;
     const at = (u: number): Pose => {
-      const s = ease(u) * total - leave;
-      const q = q0.clone().slerp(q1, still ? ease(u) : soft((ease(u) - lead) / Math.max(1e-6, share * by)));
+      const s = ease(u) * total;
+      const q = q0.clone().slerp(q1, still ? ease(u) : soft(ease(u) / Math.max(1e-6, share * 0.92)));
       let x: Vector3;
-      if (s < 0) x = a.clone().addScaledVector(off, 1 + s / leave);
-      else if (s >= travel) x = near.clone().addScaledVector(inn, -(entry > 0 ? (s - travel) / (entry * 2.2) : 0));
+      if (s >= travel) x = near.clone().addScaledVector(inn, -(entry > 0 ? (s - travel) / (entry * 2.2) : 0));
       else {
         let i = 1;
         while (i < run.length - 1 && run[i] < s) i++;
@@ -177,6 +150,34 @@ export class Timeline {
         x = line[i - 1].clone().lerp(line[i], d > 0 ? (s - run[i - 1]) / d : 0);
       }
       return { q, p: x.sub(c.clone().applyQuaternion(q)) };
+    };
+    this.legs.get(id)!.push({ t0, t1: t0 + time, parent, at });
+    this.clock = Math.max(this.clock, t0 + time);
+  }
+
+  /** One smooth line through a few poses, in the new parent's frame, with a slow start and a slow end. */
+  path(id: string, keys: Pose[], o: { parent?: string | null; time?: number } = {}): void {
+    const t0 = this.clock, time = o.time ?? 1, parent = o.parent === undefined ? this.leg(id, t0).parent : o.parent;
+    const c = this.centres.get(id)!, all = [compose(parent === null ? pose() : inverse(this.at(parent, t0)), this.at(id, t0)), ...keys];
+    const p = all.map((k) => apply(k, c)), n = p.length - 1, far = p.slice(1).map((x, i) => Math.max(1e-3, x.distanceTo(p[i])));
+    const slope = p.map((x, i) => (i === 0 || i === n ? new Vector3() : p[i + 1].clone().sub(x).multiplyScalar(far[i - 1] / far[i]).add(x.clone().sub(p[i - 1]).multiplyScalar(far[i] / far[i - 1])).divideScalar(far[i - 1] + far[i])));
+    for (const [i, j] of [[0, 1], [n, n - 1]]) slope[i] = p[Math.max(i, j)].clone().sub(p[Math.min(i, j)]).multiplyScalar(1.5 / far[Math.min(i, j)]).addScaledVector(slope[j], n > 1 ? -0.5 : -1 / 3);
+    const point = (i: number, s: number) => {
+      const s2 = s * s, s3 = s2 * s;
+      return p[i].clone().multiplyScalar(2 * s3 - 3 * s2 + 1).addScaledVector(slope[i], (s3 - 2 * s2 + s) * far[i]).addScaledVector(p[i + 1], 3 * s2 - 2 * s3).addScaledVector(slope[i + 1], (s3 - s2) * far[i]);
+    };
+    const N = 40, run = [0];
+    let was = p[0];
+    for (let i = 0; i < n; i++) for (let k = 1; k <= N; k++) { const x = point(i, k / N); run.push(run[run.length - 1] + x.distanceTo(was)); was = x; }
+    const total = run[run.length - 1];
+    // turning follows the way, without a jerk where one piece ends and the next begins
+    const at = (u: number): Pose => {
+      const s = ease(u) * total;
+      let k = 1;
+      while (k < run.length - 1 && run[k] < s) k++;
+      const w = (k - 1 + (s - run[k - 1]) / (run[k] - run[k - 1] || 1)) / N, i = Math.min(n - 1, Math.floor(w)), f = clamp(w - i);
+      const q = all[i].q.clone().slerp(all[i + 1].q, f);
+      return { q, p: point(i, f).sub(c.clone().applyQuaternion(q)) };
     };
     this.legs.get(id)!.push({ t0, t1: t0 + time, parent, at });
     this.clock = Math.max(this.clock, t0 + time);
@@ -190,12 +191,11 @@ export class Timeline {
   }
 
   /** Turns on the spot about an axis through its middle, or through `about`, in the parent's frame. */
-  spin(id: string, axis: P3, degrees: number, time: number, o: { shift?: P3; about?: P3; wave?: boolean } = {}): void {
+  spin(id: string, axis: P3, degrees: number, time: number, o: { shift?: P3; about?: P3 } = {}): void {
     const t0 = this.clock, l = this.leg(id, t0), start = l.parent === null ? this.at(id, t0) : compose(inverse(this.at(l.parent, t0)), this.at(id, t0));
     const c = o.about ? v3(o.about) : apply(start, this.centres.get(id)!), n = v3(axis).normalize(), by = o.shift ? v3(o.shift) : new Vector3();
     const at = (u: number): Pose => {
-      const k = o.wave ? Math.sin(u * 2 * Math.PI) * Math.sin(u * Math.PI) ** 0.5 : ease(u);
-      const q = new Quaternion().setFromAxisAngle(n, degrees * DEG * k);
+      const q = new Quaternion().setFromAxisAngle(n, degrees * DEG * ease(u));
       return { q: q.clone().multiply(start.q), p: start.p.clone().sub(c).applyQuaternion(q).add(c).addScaledVector(by, ease(u)) };
     };
     this.legs.get(id)!.push({ t0, t1: t0 + time, parent: l.parent, at });
@@ -220,31 +220,11 @@ export class Timeline {
 
   // --- ropes -----------------------------------------------------------------
 
-  /** Lay part of a rope (0 to 1 along it) into its place in `frame`. `wave`: seconds for the place to run along it. `rise`: hold its middle this far above that place, to lower it in from there. */
-  dress(rope: string, frame: string | null, o: { a?: number; b?: number; k?: number; time?: number; wave?: number; after?: number; shape?: 'home' | 'bench'; rise?: number } = {}): void {
+  /** Lay part of a rope (0 to 1 along it) into its place in `frame`. `rise`: that much above that place, or below it if negative. */
+  dress(rope: string, frame: string, o: { a?: number; b?: number; k?: number; time?: number; after?: number; rise?: number } = {}): void {
     const all = this.dresses.get(rope) ?? [];
     this.dresses.set(rope, all);
     const t0 = this.clock + (o.after ?? 0);
-    all.push({ t0, t1: t0 + (o.time ?? 0.6), a: o.a ?? 0, b: o.b ?? 1, frame, shape: o.shape ?? 'home', k: o.k ?? 1, wave: o.wave ?? 0, rise: o.rise ?? 0 });
-  }
-  free(rope: string, a = 0, b = 1, time = 0.25, after = 0): void {
-    this.dress(rope, null, { a, b, k: 0, time, after });
-  }
-  /** Hold an end of a rope (`power-in.a`), or let go of it. */
-  grip(end: string, to: 0 | 1, time = 0.2, after = 0): void {
-    const all = this.grips.get(end) ?? [];
-    this.grips.set(end, all);
-    all.push({ t0: this.clock + after, t1: this.clock + after + time, to });
-  }
-  /** While an end is being picked up: how far that is, 0 to 1. */
-  picking(end: string, t: number): number | null {
-    const all = this.grips.get(end) ?? [];
-    for (let i = all.length - 1; i >= 0; i--) if (t >= all[i].t0) return all[i].to === 1 && t < all[i].t1 ? soft((t - all[i].t0) / (all[i].t1 - all[i].t0)) : null;
-    return null;
-  }
-  held(end: string, t: number): number {
-    let v = 1;
-    for (const g of this.grips.get(end) ?? []) if (t >= g.t0) v += (g.to - v) * (g.t1 > g.t0 ? soft((t - g.t0) / (g.t1 - g.t0)) : 1);
-    return v;
+    all.push({ t0, t1: t0 + (o.time ?? 0.6), a: o.a ?? 0, b: o.b ?? 1, frame, k: o.k ?? 1, rise: o.rise ?? 0 });
   }
 }

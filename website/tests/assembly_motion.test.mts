@@ -1,19 +1,21 @@
 /**
- * Plays the whole assembly, wires included, the way the page does, and looks for
- * what could not happen on a real bench. No browser, about half a minute.
+ * Plays the whole assembly, wires included, the way the page does: the timeline
+ * moves the parts and the stored motion shapes the wires. No browser.
  *
  *   node tests/assembly_motion.test.mts
  *
- * Whether parts pass through each other needs the exact shapes, and Blender:
- * that is scripts/assembly_models/motion.py.
+ * Whether things pass through each other needs the exact shapes, and Blender:
+ * scripts/assembly_models/bake.py checks that when it works the wires out.
  */
 import { readFileSync } from 'node:fs';
 import { Vector3 } from 'three';
-import { makeBuild, type WireFile } from '../src/assembly/build.ts';
-import { Cables } from '../src/assembly/cables.ts';
-import { playThrough } from '../scripts/assembly_rest.mts';
+import { LOOSE, type WireFile } from '../src/assembly/build.ts';
+import { Cables, type Motion } from '../src/assembly/cables.ts';
+import { makeStory } from '../src/assembly/story.ts';
+import { DRIVERS } from '../src/assembly/steps.ts';
 import rig from '../src/assembly/rig.json' with { type: 'json' };
 import type { Pose } from '../src/assembly/timeline.ts';
+import { tell } from '../scripts/assembly_story.mts';
 
 let failures = 0;
 function check(name: string, problems: string[]) {
@@ -22,80 +24,119 @@ function check(name: string, problems: string[]) {
   console.log(`  FAIL ${name}\n       ${[...new Set(problems)].slice(0, 12).join('\n       ')}`);
 }
 
-const TOOLS = ['holder', 'jaw-left', 'jaw-right', 'iron', 'iron-rest', 'solder-spool', 'feed', 'screwdriver'];
+const asset = (name: string) => readFileSync(new URL(`../public/assembly/${name}`, import.meta.url));
+const file = JSON.parse(asset('wires.json').toString('utf8')) as WireFile;
+const motion = JSON.parse(asset('motion.json').toString('utf8')) as Motion;
+const glb = asset('rig.glb');
+const parts: string[] = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8')).nodes.map((n: { name: string }) => n.name);
+
 const size = rig.size as unknown as Record<string, number[]>;
 const corners = (id: string) => [0, 1, 2, 3, 4, 5, 6, 7].map((k) => new Vector3(size[id][k & 1 ? 3 : 0], size[id][k & 2 ? 4 : 1], size[id][k & 4 ? 5 : 2]));
 const put = (o: Pose, v: Vector3) => v.clone().applyQuaternion(o.q).add(o.p);
-const parts = Object.keys(size).filter((id) => !id.startsWith('driver-tmc'));
 
-const jumps: string[] = [], stretched: string[] = [], sunk: string[] = [], whipped: string[] = [], astray: string[] = [];
-const was = new Map<string, Vector3[]>(), ropeWas = new Map<string, Float64Array>(), top = { jump: 0, stretch: 0, stretches: 0, low: 0, whip: 0 };
-let known: string[] = [], bad = new Map<string, number>();
+const build = makeStory(file, 'drv8825'), T = build.time, end = T.spans[T.spans.length - 1].t1;
 
-const { rest, build } = playThrough((t, b, cables) => {
-  if (!known.length) known = parts.filter((id) => b.time.legs.has(id));
-  for (const id of known) {
-    const now = corners(id).map((c) => put(cables.pose(id, t), c)), old = was.get(id);
-    const far = old ? Math.max(...now.map((c, i) => c.distanceTo(old[i]))) : 0;
-    top.jump = Math.max(top.jump, far);
-    if (far > 14) jumps.push(`${id} by ${far.toFixed(0)} mm at ${t.toFixed(2)} s`);
-    was.set(id, now);
-  }
-  for (const r of cables.ropes.all) {
-    let long = 0, low = 1e9, whip = 0;
-    const old = ropeWas.get(r.id);
-    for (let i = 0; i < r.n; i++) {
-      low = Math.min(low, r.x[3 * i + 2]);
-      if (i) long = Math.max(long, Math.hypot(r.x[3 * i] - r.x[3 * i - 3], r.x[3 * i + 1] - r.x[3 * i - 2], r.x[3 * i + 2] - r.x[3 * i - 1]) / r.gap);
-      if (old) whip = Math.max(whip, Math.hypot(r.x[3 * i] - old[3 * i], r.x[3 * i + 1] - old[3 * i + 1], r.x[3 * i + 2] - old[3 * i + 2]));
+const homeless: string[] = [], jumps: string[] = [], astray: string[] = [];
+let jump = 0;
+for (const { id: driver } of DRIVERS) {
+  const time = makeStory(file, driver).time;
+  homeless.push(...parts.filter((id) => !time.legs.has(id)));
+  const was = new Map<string, Vector3[]>();
+  for (let i = 0; i * 0.01 <= end; i++) {
+    const t = i * 0.01, seen = new Map<string, Pose>();
+    for (const id of parts.filter((p) => time.legs.has(p))) {
+      const o = time.at(id, t, seen), now = corners(id).map((c) => put(o, c)), old = was.get(id);
+      const far = old ? Math.max(...now.map((c, k) => c.distanceTo(old[k]))) : 0;
+      jump = Math.max(jump, far);
+      if (far > 14) jumps.push(`${driver}: ${id} by ${far.toFixed(0)} mm at ${t.toFixed(2)} s`);
+      was.set(id, now);
     }
-    // Between two points 3 mm apart, for a moment, it cannot be seen; for longer it can.
-    bad.set(r.id, long > 1.35 ? (bad.get(r.id) ?? 0) + 1 : 0);
-    if (bad.get(r.id)! >= 20 || long > 1.6) stretched.push(`${r.id} x${long.toFixed(2)} at ${t.toFixed(2)} s`);
-    if (low < -0.2) sunk.push(`${r.id} ${low.toFixed(1)} mm at ${t.toFixed(2)} s`);
-    if (whip > 22) whipped.push(`${r.id} by ${whip.toFixed(0)} mm at ${t.toFixed(2)} s`);
+  }
+  const base = time.at('base', end);
+  for (const id of parts.filter((p) => time.legs.has(p))) {
+    const o = time.at(id, end), home = corners(id).map((c) => put(base, c));
+    // the nut is screwed on by turns and halves: any corner of the hexagon will do
+    const off = Math.max(...corners(id).map((c, k) => (id === 'jack-nut' ? Math.min(...home.map((h) => h.distanceTo(put(o, c)))) : home[k].distanceTo(put(o, c)))));
+    if (off > 0.05) astray.push(`${driver}: ${id} is ${off.toFixed(2)} mm off`);
+  }
+}
+check('every part of the model has a place from the first moment on', homeless);
+check(`no part jumps (at most ${jump.toFixed(1)} mm in a hundredth of a second)`, jumps);
+check('at the end every part is in its place in the rig', astray);
+
+// the stored motion of the wires serves both drivers
+const other = makeStory(file, 'tmc2209').time;
+const spans = (time: typeof T) => time.spans.map((s) => `${s.id} ${s.t0.toFixed(3)} to ${s.t1.toFixed(3)}`);
+check('both drivers take exactly as long, step by step', spans(T).filter((s, i) => s !== spans(other)[i]).concat(T.clock === other.clock ? [] : [`${T.clock} s and ${other.clock} s`]));
+
+check('motion.json has every loose wire, up to the last moment of the story', LOOSE.flatMap((id) => {
+  const keys = motion.ropes[id]?.t;
+  if (!keys) return [`${id} is missing`];
+  return keys[0] <= 0.002 && keys[keys.length - 1] >= end - 0.002 ? [] : [`${id} runs from ${keys[0]} to ${keys[keys.length - 1]} s, the story to ${end.toFixed(3)} s`];
+}));
+
+const { of } = tell();
+check('motion.json was made for this very story, else run scripts/assembly_story.mts and assembly_models/bake.py', motion.of === of ? [] : [`the story is ${of}, motion.json is for ${motion.of}`]);
+
+const cables = new Cables(build, file, motion);
+const stretched: string[] = [], sunk: string[] = [], whipped: string[] = [], loose: string[] = [];
+const was = new Map<string, Float64Array>(), top = { stretch: 0, low: 1e9, whip: 0, off: 0 };
+
+/** How far the ends of the wires, as they are placed now, are from where they are held. */
+const ends = (t: number) => cables.ropes.flatMap(({ id, n, x, home }) => ([['a', 0], ['b', n - 1]] as const).map(([e, k]) => {
+  const held = put(cables.pose(`${id}.${e}`, t), new Vector3(home[3 * k], home[3 * k + 1], home[3 * k + 2]));
+  return { end: `${id}.${e}`, off: held.distanceTo(new Vector3(x[3 * k], x[3 * k + 1], x[3 * k + 2])) };
+}));
+
+for (let i = 0; i / 60 <= end; i++) {
+  const t = i / 60;
+  cables.place(t);
+  for (const r of cables.ropes) {
+    const { id, n, x, gap } = r, old = was.get(id), links: number[] = [];
+    let low = 1e9, whip = 0, long = 0;
+    for (let k = 0; k < n; k++) {
+      low = Math.min(low, x[3 * k + 2]);
+      if (k) links.push(Math.hypot(x[3 * k] - x[3 * k - 3], x[3 * k + 1] - x[3 * k - 2], x[3 * k + 2] - x[3 * k - 1]) / gap);
+      if (old) whip = Math.max(whip, Math.hypot(x[3 * k] - old[3 * k], x[3 * k + 1] - old[3 * k + 1], x[3 * k + 2] - old[3 * k + 2]));
+    }
+    // over four links: a single one is too short to see
+    for (let k = 3; k < links.length; k++) long = Math.max(long, (links[k - 3] + links[k - 2] + links[k - 1] + links[k]) / 4);
+    if (long > 1.15) stretched.push(`${id} x${long.toFixed(2)} at ${t.toFixed(2)} s`);
+    if (low < 0) sunk.push(`${id} ${low.toFixed(1)} mm at ${t.toFixed(2)} s`);
+    if (whip > 15) whipped.push(`${id} by ${whip.toFixed(0)} mm at ${t.toFixed(2)} s`);
     top.stretch = Math.max(top.stretch, long);
     top.low = Math.min(top.low, low);
     top.whip = Math.max(top.whip, whip);
-    ropeWas.set(r.id, r.x.slice());
+    was.set(id, x.slice());
   }
-});
-
-const T = build.time;
-check('every part of the model has a place from the first moment on', parts.filter((id) => !T.legs.has(id)));
-check(`no part jumps (at most ${top.jump.toFixed(1)} mm in a hundredth of a second)`, jumps);
-check(`no wire gets longer than it is (at most x${top.stretch.toFixed(2)}, for a moment)`, stretched);
-check(`no wire sinks into the bench (lowest ${top.low.toFixed(2)} mm)`, sunk);
-check(`no wire whips about (at most ${top.whip.toFixed(1)} mm in a hundredth of a second)`, whipped);
-
-const last = T.spans.find((s) => s.id === 'hand-checks')!.t0, base = T.at('base', last);
-for (const id of parts.filter((p) => T.legs.has(p) && !TOOLS.includes(p))) {
-  const o = T.at(id, last), off = Math.max(...corners(id).map((c) => put(o, c).distanceTo(put(base, c))));
-  if (off > 0.05) astray.push(`${id} is ${off.toFixed(2)} mm off`);
+  for (const { end: id, off } of ends(t)) {
+    top.off = Math.max(top.off, off);
+    if (!(off <= 0.05)) loose.push(`${id} is ${off.toFixed(1)} mm from where it is held at ${t.toFixed(2)} s`);
+  }
 }
-check('at the end every part is in its place in the rig', astray);
+check(`no wire gets longer than it is (at most x${top.stretch.toFixed(2)})`, stretched);
+check(`no wire sinks into the mat (lowest ${top.low.toFixed(2)} mm)`, sunk);
+check(`no wire whips about (at most ${top.whip.toFixed(1)} mm in a sixtieth of a second)`, whipped);
+check(`both ends of every wire are where they are held, at all times (within ${top.off.toFixed(2)} mm)`, loose);
 
-const stored = JSON.parse(readFileSync(new URL('../public/assembly/rest.json', import.meta.url), 'utf8'));
-// Not to the last digit: another processor rounds a little differently, and a rope remembers it.
-const apart = (a: Record<string, number[]>, b: Record<string, number[]> | undefined) =>
-  Math.max(...Object.keys(a).map((id) => (b?.[id]?.length === a[id].length ? Math.max(...a[id].map((x, i) => Math.abs(x - b[id][i]))) / 100 : Infinity)));
-check('rest.json is up to date (else run scripts/assembly_rest.mts)', Object.keys(rest).filter((id) => apart(rest[id], stored[id]) > 1));
-
-// Back, and from one step to a far one: time runs fast, then the wires are led to where they belong.
-const adrift: string[] = [];
-const file = JSON.parse(readFileSync(new URL('../public/assembly/wires.json', import.meta.url), 'utf8')) as WireFile;
-for (const [from, to] of [['board-in', 'feet'], ['finished', 'board-in'], ['overview', 'lid'], ['sensor', 'bearing'], ['lid', 'power']]) {
-  const other = makeBuild(file, 'drv8825'), cables = new Cables(other, file), dt = 1 / 60;
-  const end = (id: string) => other.time.spans.find((s) => s.id === id)!.t1;
-  const far = end(to) - end(from), pace = Math.abs(far) / Math.min(2.6, 0.7 + Math.abs(far) / 22);
-  cables.reset(end(from), stored[from]);
-  for (let t = end(from); Math.abs(t - end(to)) > pace * dt; t += Math.sign(far) * pace * dt) cables.step(t, dt);
-  cables.leadTo(stored[to]);
-  for (let i = 0; i < 90; i++) cables.step(end(to), dt);
-  const off = apart(cables.store(), stored[to]);
-  if (cables.led || off > 4) adrift.push(`${from} to ${to}: ${off.toFixed(1)} mm off`);
+// Playing up to a moment, or going straight to it: the same picture.
+const differ: string[] = [];
+const played = new Cables(build, file, motion);
+let at = 0;
+for (const s of T.spans) {
+  for (; at < s.t1; at = Math.min(s.t1, at + 0.1)) { played.place(at); played.draw(at); }
+  played.place(at);
+  played.draw(at);
+  const straight = new Cables(build, file, motion);
+  straight.place(at);
+  straight.draw(at);
+  // twisted wires remember which way round they turned, to within less than a wire is thick
+  straight.strands.forEach((y, k) => {
+    const x = played.strands[k], off = y.at.reduce((far, v, i) => Math.max(far, Math.abs(v - x.at[i])), 0);
+    if (off > 1) differ.push(`${y.id} at the end of "${s.id}": ${off.toFixed(2)} mm`);
+  });
 }
-check('after going back or far ahead the wires lie as if it had been done by hand', adrift);
+check('going straight to a moment shows the same as playing up to it', differ);
 
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} check(s) failed`);
 process.exit(failures === 0 ? 0 : 1);

@@ -1,19 +1,30 @@
 /**
- * All wires of the rig at a moment: the ropes are simulated, their ends follow
- * the timeline or hang where they fell, and what is fixed to a loose end follows
- * that end. Gives the drawing code one centre line and one direction per point
- * of every wire.
+ * All wires of the rig at a moment: the ropes take their stored shape, and where
+ * their ends are and what draws them to a place come from the timeline. Gives the
+ * drawing code one centre line and one direction per point of every wire.
  */
-import { Quaternion, Vector3 } from 'three';
+import { Vector3 } from 'three';
 import { centreline, even, LOOSE, NODES, SLEEVES, type Build, type Sleeve, type WireFile } from './build.ts';
-import { Rope, Ropes } from './rope.ts';
 import type { Pose } from './timeline.ts';
-import rig from './rig.json' with { type: 'json' };
 
 /** One tube to draw: `n` points as x, y, z, radius, and the direction its section is measured from. */
 export interface Strand { id: string; rope: string | null; cover: string; n: number; at: Float32Array; side: Float32Array; ends: [number, number] }
 
+/** Shapes of the wires worked out beforehand, hundredths of a millimetre: over time, and for the finished rig over the angle of its arm. */
+/** motion.json. `of`: the fingerprint of the story it was made for. */
+export interface Motion { of: string; ropes: Record<string, { t: number[]; x: number[][] }>; swing: { angle: number[]; x: number[][] } }
+
 const v = new Vector3(), w = new Vector3();
+/** The stored shape at k, smoothly between the two next to it. */
+function shapeAt(keys: number[], shapes: number[][], k: number, out: Float64Array): void {
+  const n = keys.length;
+  let lo = 0, hi = n - 1;
+  if (k <= keys[0]) hi = 0;
+  else if (k >= keys[hi]) lo = hi;
+  else while (hi - lo > 1) { const m = (lo + hi) >> 1; if (keys[m] <= k) lo = m; else hi = m; }
+  const f = hi > lo ? (k - keys[lo]) / (keys[hi] - keys[lo]) : 0, a = shapes[lo], b = shapes[hi];
+  for (let i = 0; i < out.length; i++) out[i] = (a[i] + (b[i] - a[i]) * f) / 100;
+}
 const soft = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
 
 /** Directions across a line that turn as little as possible along it, from a given first one. */
@@ -41,6 +52,58 @@ function carry(p: Float64Array, n: number, first: Vector3, out: Float64Array): v
   }
 }
 
+/**
+ * Four twisted wires, as they are while nothing presses them flat: the same turns
+ * as in the finished rig, carried on at an even pitch through the stretch that lies
+ * side by side in the groove of the arm. `own` tells where they fan out to their holes.
+ */
+function evenTwist(home: Float32Array[], m: number): { off: Float32Array[]; own: Float32Array } {
+  const turn = new Float64Array(m).fill(NaN), good: number[] = [];
+  // measured from their own middle
+  const across = (j: number) => {
+    let y = 0, z = 0;
+    for (const o of home) { y += o[3 * j + 1] / home.length; z += o[3 * j + 2] / home.length; }
+    return home.map((o) => [o[3 * j + 1] - y, o[3 * j + 2] - z]);
+  };
+  const wide = (j: number) => Math.max(...across(j).map(([y, z]) => Math.hypot(y, z)));
+  let was = 0;
+  for (let j = 0; j < m; j++) {
+    const at = across(j);
+    if (at.some(([y, z]) => { const r = Math.hypot(y, z); return r < 0.4 || r > 0.5; })) continue;
+    let c = 0, s = 0;
+    at.forEach(([y, z], k) => { const a = Math.atan2(z, y) - (k * Math.PI) / 2; c += Math.cos(a); s += Math.sin(a); });
+    let a = Math.atan2(s, c);
+    const guess = good.length > 1 ? was + ((was - turn[good[0]]) / (good[good.length - 1] - good[0])) * (j - good[good.length - 1]) : was;
+    a += 2 * Math.PI * Math.round((guess - a) / (2 * Math.PI));
+    turn[j] = was = a;
+    good.push(j);
+  }
+  const i0 = good[0], i1 = good[good.length - 1], pitch = (turn[i1] - turn[i0]) / (i1 - i0);
+  const own = new Float32Array(m);
+  let first = 0, last = m - 1;
+  while (first < i0 && wide(first) > 1) first++;
+  while (last > i1 && wide(last) > 1.2) last--;
+  // it ends the way the wires part
+  let c = 0, s = 0;
+  across(last + 4).forEach(([y, z], k) => { const a = Math.atan2(z, y) - (k * Math.PI) / 2; c += Math.cos(a); s += Math.sin(a); });
+  const free = turn[i1] + pitch * (last - i1), end = free + Math.atan2(Math.sin(Math.atan2(s, c) - free), Math.cos(Math.atan2(s, c) - free));
+  for (let j = 0, k = 0; j < m; j++) {
+    if (j < i0) turn[j] = turn[i0] + pitch * (j - i0);
+    else if (j > i1) turn[j] = turn[i1] + ((end - turn[i1]) / (last - i1)) * (j - i1);
+    else if (Number.isNaN(turn[j])) {
+      while (good[k + 1] < j) k++;
+      turn[j] = turn[good[k]] + ((turn[good[k + 1]] - turn[good[k]]) * (j - good[k])) / (good[k + 1] - good[k]);
+    }
+    own[j] = Math.max(1 - soft((j - first) / 8), soft((j - last + 8) / 8));
+  }
+  const off = home.map((_, k) => {
+    const o = new Float32Array(3 * m);
+    for (let j = 0; j < m; j++) { const a = turn[j] + (k * Math.PI) / 2; o[3 * j + 1] = 0.45 * Math.cos(a); o[3 * j + 2] = 0.45 * Math.sin(a); }
+    return o;
+  });
+  return { off, own };
+}
+
 /** Smooth curve through `n` points, read at `m` equal places. */
 function finer(x: Float64Array, n: number, m: number, out: Float64Array): void {
   for (let j = 0; j < m; j++) {
@@ -48,6 +111,35 @@ function finer(x: Float64Array, n: number, m: number, out: Float64Array): void {
     const a = 0.5 * (-t + 2 * t2 - t3), b = 0.5 * (2 - 5 * t2 + 3 * t3), c = 0.5 * (t + 4 * t2 - 3 * t3), d = 0.5 * (t3 - t2);
     const p = i > 0 ? i - 1 : 0, s = i < n - 2 ? i + 2 : n - 1;
     for (let k = 0; k < 3; k++) out[3 * j + k] = a * x[3 * p + k] + b * x[3 * i + k] + c * x[3 * i + 3 + k] + d * x[3 * s + k];
+  }
+}
+
+/** One wire, or several that run together, as a line of points along its middle. */
+export class Rope {
+  readonly id: string;
+  /** Its line in the finished rig. */
+  readonly home: Float64Array;
+  readonly r: number;
+  readonly n: number;
+  /** Length of one link. */
+  readonly gap: number;
+  /** Where the points are now. */
+  readonly x: Float64Array;
+  /** Where each point is drawn to, and how strongly (0 free, 1 fixed there). */
+  readonly aim: Float64Array;
+  readonly pull: Float64Array;
+
+  constructor(id: string, home: Float64Array, r: number) {
+    this.id = id;
+    this.home = home;
+    this.r = r;
+    this.n = home.length / 3;
+    this.x = home.slice();
+    this.aim = home.slice();
+    this.pull = new Float64Array(this.n);
+    let L = 0;
+    for (let i = 1; i < this.n; i++) L += Math.hypot(home[3 * i] - home[3 * i - 3], home[3 * i + 1] - home[3 * i - 2], home[3 * i + 2] - home[3 * i - 1]);
+    this.gap = L / (this.n - 1);
   }
 }
 
@@ -59,9 +151,11 @@ interface Bundle {
   homeSide: Float64Array;
   /** Place of every wire across the bundle, in the direction frames of the finished rig. */
   off: Float32Array[];
+  /** The same for a cable that nothing presses flat. */
+  loose: { off: Float32Array[]; own: Float32Array } | null;
   roll: Float64Array;
   strands: Strand[];
-  tip: { a: { p: Vector3; d: Vector3; n: Vector3 }; b: { p: Vector3; d: Vector3; n: Vector3 } };
+  tip: { a: { n: Vector3 }; b: { n: Vector3 } };
 }
 
 /** Bare metal at the ends, mm, and its radius. */
@@ -69,28 +163,23 @@ const BARE: Record<string, [number, number, number]> = { 'power-switched': [2.2,
 
 export class Cables {
   private build: Build;
-  readonly ropes = new Ropes();
+  readonly ropes: Rope[] = [];
   readonly strands: Strand[] = [];
   private readonly bundles = new Map<string, Bundle>();
   private readonly board: { id: string; home: Float64Array; dir: Vector3; mid: Vector3; main: Strand; core: Strand; done: string }[] = [];
   private readonly sleeves: { s: Sleeve; strand: Strand }[] = [];
-  private readonly live = new Map<string, Pose>();
-  /** Loose ends being picked up: how far off the planned way they lay, and where they are now. */
-  private readonly taken = new Map<string, { off: Vector3; q: Quaternion; now: Pose }>();
   poses = new Map<string, Pose>();
-  /** Eased into a stored shape: after time has run backwards or in leaps, the wires lie as they do after doing it by hand. */
-  private lead: { to: Record<string, number[]>; t: number; time: number } | null = null;
 
-  constructor(build: Build, file: WireFile) {
+  private readonly motion?: Motion;
+
+  constructor(build: Build, file: WireFile, motion?: Motion) {
     this.build = build;
+    this.motion = motion;
     for (const id of LOOSE) {
       const list = file.ropes[id], n = NODES[id], m = list[0].at.length / 3;
       const home = centreline(list, n), many = list.length > 1;
-      const rope = new Rope(id, home, many ? list[0].r * 1.9 : list[0].r, id === 'encoder' ? 0.3 : id.startsWith('power') ? 0.8 : 0.4);
-      // what is fixed to a loose end keeps it off the bench
-      rope.b.r = id.startsWith('power') ? 3 : id === 'encoder' ? 7 : id === 'motor-b' ? 1.6 : 0;
-      rope.a.r = id === 'motor-a' ? 2.6 : 0;
-      this.ropes.all.push(rope);
+      const rope = new Rope(id, home, many ? list[0].r * 1.9 : list[0].r);
+      this.ropes.push(rope);
       const line = new Float64Array(3 * m), homeSide = new Float64Array(3 * m);
       finer(home, n, m, line);
       const d0 = v.set(line[3] - line[0], line[4] - line[1], line[5] - line[2]).normalize();
@@ -113,10 +202,10 @@ export class Cables {
         for (const k of [0, 1] as const) if (bare[k]) strands.push({ id: name, rope: id, cover: 'tin', n: m, at: new Float32Array(4 * m).fill(bare[2]), side, ends: k ? [e[1] - 0.004, 1] : [0, e[0] + 0.004] });
       });
       this.strands.push(...strands);
-      const at = (i: number) => new Vector3(home[3 * i], home[3 * i + 1], home[3 * i + 2]), s = (j: number) => new Vector3(homeSide[3 * j], homeSide[3 * j + 1], homeSide[3 * j + 2]);
+      const s = (j: number) => new Vector3(homeSide[3 * j], homeSide[3 * j + 1], homeSide[3 * j + 2]);
       this.bundles.set(id, {
-        rope, m, line, side: new Float64Array(3 * m), homeSide, off, roll: new Float64Array(n), strands,
-        tip: { a: { p: at(0), d: at(1).sub(at(0)).normalize(), n: s(0) }, b: { p: at(n - 1), d: at(n - 2).sub(at(n - 1)).normalize(), n: s(m - 1) } },
+        rope, m, line, side: new Float64Array(3 * m), homeSide, off, loose: id === 'encoder' ? evenTwist(off, m) : null, roll: new Float64Array(n), strands,
+        tip: { a: { n: s(0) }, b: { n: s(m - 1) } },
       });
     }
     for (const [id, x] of Object.entries(file.board)) {
@@ -141,138 +230,55 @@ export class Cables {
 
   setBuild(b: Build): void { this.build = b; }
 
-  leadTo(stored: Record<string, number[]> | null, time = 0.5): void { this.lead = stored && { to: stored, t: 0, time }; }
-  get led(): boolean { return this.lead !== null; }
-
-  /** Where each rope is drawn to at a moment, and where its ends are held. */
+  /** Where each rope is drawn to at a moment. */
   private aims(t: number): void {
     const T = this.build.time;
-    for (const { rope, tip } of this.bundles.values()) {
-      const list = T.dresses.get(rope.id) ?? [], { n, aim, pull, laid, home } = rope, flat = this.build.bench.get(rope.id);
+    for (const { id, n, aim, pull, home } of this.ropes) {
       pull.fill(0);
-      laid.fill(0);
-      for (const d of list) {
+      for (const d of T.dresses.get(id) ?? []) {
         if (t < d.t0) continue;
-        const o = d.frame === null ? null : this.poses.get(d.frame) ?? T.at(d.frame, t, this.poses), src = d.shape === 'bench' ? flat : home;
+        const o = this.poses.get(d.frame) ?? T.at(d.frame, t, this.poses), x = d.t1 > d.t0 ? soft((t - d.t0) / (d.t1 - d.t0)) : 1;
+        if (x <= 0) continue;
         for (let i = 0; i < n; i++) {
           const u = i / (n - 1);
           if (u < d.a - 1e-9 || u > d.b + 1e-9) continue;
-          const f = d.b > d.a ? (u - d.a) / (d.b - d.a) : 0, late = d.wave >= 0 ? d.wave * f : -d.wave * (1 - f);
-          const x = d.t1 > d.t0 ? soft((t - d.t0 - late) / (d.t1 - d.t0)) : 1;
-          if (x <= 0) continue;
-          if (d.k > 0 && src) {
-            v.set(src[3 * i], src[3 * i + 1], src[3 * i + 2]);
-            if (d.rise) v.z += d.rise * Math.min(1, 3 * f, 3 * (1 - f));
-            if (d.shape === 'home' && o) v.applyQuaternion(o.q).add(o.p);
+          if (d.k > 0) {
+            v.set(home[3 * i], home[3 * i + 1], home[3 * i + 2]);
+            v.z += d.rise;
+            v.applyQuaternion(o.q).add(o.p);
             const y = pull[i] > 0.01 ? x : 1;
             aim[3 * i] += (v.x - aim[3 * i]) * y; aim[3 * i + 1] += (v.y - aim[3 * i + 1]) * y; aim[3 * i + 2] += (v.z - aim[3 * i + 2]) * y;
           }
           pull[i] += (d.k - pull[i]) * x;
-          laid[i] = d.shape === 'home' && d.k > 0.9 && !d.rise && x > 0.995 ? 1 : 0;
         }
       }
-      for (const e of ['a', 'b'] as const) {
-        const end = `${rope.id}.${e}`, o = T.at(end, t, this.poses), to = e === 'a' ? rope.a : rope.b;
-        to.p.copy(tip[e].p).applyQuaternion(o.q).add(o.p);
-        to.d.copy(tip[e].d).applyQuaternion(o.q);
-        to.hold = T.held(end, t);
-        const u = T.picking(end, t), lay = this.live.get(end);
-        if (u === null) { this.taken.delete(end); continue; }
-        if (!this.taken.has(end) && lay) {
-          const was = tip[e].p.clone().applyQuaternion(lay.q).add(lay.p);
-          this.taken.set(end, { off: was.clone().sub(to.p), q: lay.q.clone(), now: lay });
-          rope.take(e, was);
-        }
-        const had = this.taken.get(end);
-        to.hold = 1;
-        if (!had) continue;
-        const q = o.q.clone().slerp(had.q, 1 - u);
-        to.p.addScaledVector(had.off, 1 - u);
-        to.p.z += 15 * Math.sin(Math.PI * u);                // lifted off before it is turned
-        to.d.copy(tip[e].d).applyQuaternion(q);
-        had.now = { q, p: to.p.clone().sub(tip[e].p.clone().applyQuaternion(q)) };
-      }
     }
   }
 
-  /** Jump: everything at rest where it is drawn to, or in a stored shape. */
-  reset(t: number, stored?: Record<string, number[]>): void {
-    this.lead = null;
-    this.build.time.live.clear();
-    this.live.clear();
-    this.taken.clear();
+  /** Everything as it is at a moment: a matter of time alone, whichever way it was reached. */
+  place(t: number, arm = 0): void {
     this.poses = new Map();
     this.aims(t);
-    for (const { rope, roll } of this.bundles.values()) {
-      roll.fill(NaN);
-      const s = stored?.[rope.id];
-      if (s) { rope.reset(); for (let i = 0; i < s.length; i++) rope.x[i] = rope.was[i] = s[i] / 100; }
-      else {
-        // no stored shape: a straight run between the ends, for the physics to sort out
-        for (let i = 0; i < rope.n; i++) if (rope.pull[i] < 0.02) for (let k = 0; k < 3; k++) rope.aim[3 * i + k] = [rope.a.p, rope.b.p][i * 2 < rope.n ? 0 : 1].getComponent(k) + [rope.a.d, rope.b.d][i * 2 < rope.n ? 0 : 1].getComponent(k) * rope.gap * (i * 2 < rope.n ? i : rope.n - 1 - i);
-        rope.reset();
-      }
+    for (const rope of this.ropes) {
+      const m = this.motion?.ropes[rope.id];
+      if (arm && rope.id === 'encoder' && this.motion) shapeAt(this.motion.swing.angle, this.motion.swing.x, arm, rope.x);
+      else if (m) shapeAt(m.t, m.x, t, rope.x);
+      else rope.x.set(rope.aim);
+      if (m) this.join(rope, t);
     }
-    this.after(t);
-    this.ropes.solids(this.build.blocks.filter((b) => t >= (b.since ?? -1)), (id) => this.poses.get(id) ?? this.build.time.at(id, t, this.poses), true);
-  }
-  store(): Record<string, number[]> {
-    return Object.fromEntries([...this.bundles.values()].map(({ rope }) => [rope.id, Array.from(rope.x, (x) => Math.round(x * 100))]));
   }
 
-  step(t: number, dt: number): void {
-    const T = this.build.time;
-    T.live.clear();
-    this.poses = new Map();
-    this.aims(t);
-    const ring = T.value('ring:encoder', t), at = ring > 0.01 ? T.at('ring', t, this.poses) : null;
-    this.ropes.ring = at ? { rope: 'encoder', p: at.p, k: ring, z: at.p.z + rig.mm.seam + 1 } : null;
-    this.ropes.solids(this.build.blocks.filter((b) => t >= (b.since ?? -1)), (id) => this.poses.get(id) ?? T.at(id, t, this.poses));
-    this.ropes.step(dt, Math.max(2, Math.round(dt * 600)));
-    if (this.lead) {
-      const l = this.lead, left = 1 - soft(l.t);
-      l.t += dt / l.time;
-      const k = l.t >= 1 ? 1 : 1 - (1 - soft(l.t)) / left;
-      for (const { x, was, id } of this.ropes.all) {
-        const s = l.to[id];
-        for (let i = 0; i < x.length; i++) was[i] = x[i] += (s[i] / 100 - x[i]) * k;
+  /** Between two stored moments a wire moves in a straight line, what it is fixed to may turn: its ends stay on that. */
+  private join({ id, n, x, home }: Rope, t: number): void {
+    for (const e of ['a', 'b'] as const) {
+      const o = this.pose(`${id}.${e}`, t), i = e === 'a' ? 0 : 3 * n - 3;
+      v.set(home[i], home[i + 1], home[i + 2]).applyQuaternion(o.q).add(o.p);
+      v.set(v.x - x[i], v.y - x[i + 1], v.z - x[i + 2]);
+      if (v.lengthSq() < 1e-6) continue;
+      for (let k = 0; k < 10; k++) {
+        const j = e === 'a' ? 3 * k : i - 3 * k, w = 1 - k / 10;
+        x[j] += v.x * w; x[j + 1] += v.y * w; x[j + 2] += v.z * w;
       }
-      if (l.t >= 1) this.lead = null;
-    }
-    this.after(t);
-  }
-
-  /** Is anything still swinging? */
-  get speed(): number {
-    let s = 0;
-    for (const r of this.ropes.all) for (let i = 0; i < 3 * r.n; i++) s = Math.max(s, Math.abs(r.x[i] - r.was[i]));
-    return s * 600;
-  }
-
-  /** Loose ends carry what is fixed to them; then the poses of all parts are settled. */
-  private after(t: number): void {
-    const T = this.build.time;
-    for (const { rope, tip } of this.bundles.values()) {
-      for (const e of ['a', 'b'] as const) {
-        const to = e === 'a' ? rope.a : rope.b, end = `${rope.id}.${e}`;
-        const hand = this.taken.get(end);
-        if (hand) { this.live.set(end, hand.now); T.live.set(end, hand.now); continue; }
-        if (to.hold > 0.999) { this.live.delete(end); continue; }
-        const goal = T.at(end, t, this.poses), had = this.live.get(end) ?? goal;
-        const i = e === 'a' ? 0 : rope.n - 1, j = e === 'a' ? 2 : rope.n - 3;
-        v.set(rope.x[3 * j] - rope.x[3 * i], rope.x[3 * j + 1] - rope.x[3 * i + 1], rope.x[3 * j + 2] - rope.x[3 * i + 2]).normalize();
-        w.copy(tip[e].d).applyQuaternion(had.q);
-        const now = new Quaternion().setFromUnitVectors(w, v).multiply(had.q).slerp(goal.q, to.hold ** 3).normalize();
-        const p = new Vector3(rope.x[3 * i], rope.x[3 * i + 1], rope.x[3 * i + 2]).sub(w.copy(tip[e].p).applyQuaternion(now));
-        const out = { p, q: now };
-        this.live.set(end, out);
-        T.live.set(end, out);
-      }
-    }
-    if (T.live.size) {
-      const T2 = new Map<string, Pose>();
-      for (const [k, o] of T.live) T2.set(k, o);
-      this.poses = T2;
     }
   }
 
@@ -288,15 +294,25 @@ export class Cables {
       carry(line, m, v.copy(b.tip.a.n).applyQuaternion(a.q), side);
       const many = off.length > 1;
       if (many) this.untwist(b, t);
+      // how much of it lies as in the finished rig, without a hard change from one place to the next
+      let fit: Float64Array | null = null;
+      if (b.loose) {
+        let k = Float64Array.from(rope.pull);
+        for (let r = 0; r < 6; r++) k = k.map((x, i) => (k[Math.max(0, i - 1)] + 2 * x + k[Math.min(n - 1, i + 1)]) / 4);
+        fit = new Float64Array(m);
+        for (let j = 0; j < m; j++) { const u = (j * (n - 1)) / (m - 1), i = Math.min(n - 2, Math.floor(u)); fit[j] = Math.max(b.loose.own[j], k[i] + (k[i + 1] - k[i]) * (u - i)); }
+      }
       off.forEach((o, i) => {
         const list = b.strands.filter((s) => s.rope === rope.id && s.at.length === 4 * m), per = list.length / off.length;
         for (let k = 0; k < per; k++) {
           const s = list[i * per + k];
           for (let j = 0; j < m; j++) {
             const [T_, S, B] = frame(line, side, m, j);
-            s.at[4 * j] = line[3 * j] + T_.x * o[3 * j] + S.x * o[3 * j + 1] + B.x * o[3 * j + 2];
-            s.at[4 * j + 1] = line[3 * j + 1] + T_.y * o[3 * j] + S.y * o[3 * j + 1] + B.y * o[3 * j + 2];
-            s.at[4 * j + 2] = line[3 * j + 2] + T_.z * o[3 * j] + S.z * o[3 * j + 1] + B.z * o[3 * j + 2];
+            let x = o[3 * j], y = o[3 * j + 1], z = o[3 * j + 2];
+            if (fit) { const f = fit[j], l = b.loose!.off[i]; x *= f; y = l[3 * j + 1] + (y - l[3 * j + 1]) * f; z = l[3 * j + 2] + (z - l[3 * j + 2]) * f; }
+            s.at[4 * j] = line[3 * j] + T_.x * x + S.x * y + B.x * z;
+            s.at[4 * j + 1] = line[3 * j + 1] + T_.y * x + S.y * y + B.y * z;
+            s.at[4 * j + 2] = line[3 * j + 2] + T_.z * x + S.z * y + B.z * z;
             s.side[4 * j] = S.x; s.side[4 * j + 1] = S.y; s.side[4 * j + 2] = S.z;
           }
         }
@@ -331,15 +347,16 @@ export class Cables {
   private sleeve(s: Sleeve, y: Strand, t: number): void {
     const T = this.build.time, n = y.n, o = this.pose(s.id, t), on = T.value(`on:${s.id}`, t), over = T.value(`over:${s.id}`, t), tight = T.value(`shrink:${s.id}`, t);
     const p = new Float64Array(3 * n), list = s.ropes.map((id) => this.bundles.get(id)!.rope);
+    const gathered = T.value(`gather:${s.id}`, t), share = list.map((_, i) => (i === 0 ? 1 : gathered)), all = share.reduce((a, b) => a + b, 0);
     const start = (-s.length - 6) * (1 - on) + s.away * (on - over);
     for (let i = 0; i < n; i++) {
       const d = (i / (n - 1)) * s.length;
       if (on <= 0) v.set(d, 0, 0).applyQuaternion(o.q).add(o.p);
       else {
         v.set(0, 0, 0);
-        for (const r of list) {
+        for (const [q, r] of list.entries()) {
           const u = (start + d) / r.gap, j = Math.max(0, Math.min(r.n - 2, Math.floor(u))), f = u - j;
-          for (let k = 0; k < 3; k++) v.setComponent(k, v.getComponent(k) + (r.x[3 * j + k] + (r.x[3 * j + 3 + k] - r.x[3 * j + k]) * f) / list.length);
+          for (let k = 0; k < 3; k++) v.setComponent(k, v.getComponent(k) + (r.x[3 * j + k] + (r.x[3 * j + 3 + k] - r.x[3 * j + k]) * f) * share[q] / all);
         }
       }
       p.set([v.x, v.y, v.z], 3 * i);
@@ -358,13 +375,12 @@ export class Cables {
     const { rope, m, line, side, homeSide, roll } = b, n = rope.n, T = this.build.time;
     const err = new Float64Array(n), weight = new Float64Array(n);
     const list = T.dresses.get(rope.id) ?? [];
-    let last = 0;
     for (let i = 0; i < n; i++) {
       const j = Math.round((i * (m - 1)) / (n - 1));
       let o: Pose | null = null, k = 0;
-      if (i < 2 || i > n - 3) { const e = i < 2 ? 'a' : 'b'; o = this.pose(`${rope.id}.${e}`, t); k = 4 * Math.max(0.02, (e === 'a' ? rope.a : rope.b).hold); }
+      if (i < 2 || i > n - 3) { o = this.pose(`${rope.id}.${i < 2 ? 'a' : 'b'}`, t); k = 4; }
       else if (rope.pull[i] > 0.3) {
-        for (const d of list) if (d.frame !== null && d.k > 0.3 && t >= d.t0 && i / (n - 1) >= d.a && i / (n - 1) <= d.b) o = this.pose(d.frame, t);
+        for (const d of list) if (d.k > 0.3 && t >= d.t0 && i / (n - 1) >= d.a && i / (n - 1) <= d.b) o = this.pose(d.frame, t);
         k = rope.pull[i];
       }
       if (!o) continue;
@@ -372,11 +388,9 @@ export class Cables {
       v.set(homeSide[3 * j], homeSide[3 * j + 1], homeSide[3 * j + 2]).applyQuaternion(o.q);
       v.addScaledVector(tan, -v.dot(tan));
       let e = Math.atan2(v.dot(bi), v.dot(s));
-      const near = Number.isNaN(roll[i]) ? last : roll[i];
-      e += 2 * Math.PI * Math.round((near - e) / (2 * Math.PI));
+      e += 2 * Math.PI * Math.round((roll[i] - e) / (2 * Math.PI));
       err[i] = e;
       weight[i] = k;
-      last = e;
     }
     // smooth between the places where it is given (tridiagonal system)
     const c = new Float64Array(n), d = new Float64Array(n), s = 6;

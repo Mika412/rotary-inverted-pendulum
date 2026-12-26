@@ -13,11 +13,7 @@ import {
   CustomBlending,
   DoubleSide,
   FrontSide,
-  LinearFilter,
-  LinearMipmapLinearFilter,
   MaxEquation,
-  MirroredRepeatWrapping,
-  OrthographicCamera,
   Mesh,
   MeshBasicMaterial,
   MeshDepthMaterial,
@@ -166,13 +162,15 @@ float skyOpen(vec3 p, vec3 n) {
   float shut = 0.0, z = p.z + max(0.0, n.z) * 0.25;
   for (int i = 0; i < 4; i++) {
     float r = i == 0 ? 1.6 : i == 1 ? 6.0 : i == 2 ? 20.0 : 60.0;
-    vec2 uv = (p.xy + n.xy * r * 0.8 - uSkyAt.xy) / uSkyAt.z + 0.5;
+    // looked at far enough out that a wall does not shade itself
+    vec2 uv = (p.xy + n.xy * r * (i == 0 ? 2.0 : i == 1 ? 1.7 : i == 2 ? 1.2 : 0.8) - uSkyAt.xy) / uSkyAt.z + 0.5;
     vec4 m = skySmooth(uv, max(0.0, log2(r * uSkyAt.w / uSkyAt.z)));
     float h = m.x * 256.0, v = max(0.0, m.y * 65536.0 - h * h), d = h - z;
     float above = max(0.0, 0.5 * (d + sqrt(d * d + 0.64 * v)) - 0.05 * r);
-    // light gets in under what hovers: the lowest point up there counts too
+    // light gets in under what hovers, the more the higher it is: the lowest point up there counts too
     float low = 256.0 * (1.0 - m.b / max(0.02, m.a));
-    above *= r / (r + 1.3 * max(0.0, low - z - 0.4));
+    float under = r / (r + 1.3 * max(0.0, low - z - 0.4));
+    above *= under * under;
     shut += (i == 0 ? 0.34 : i == 1 ? 0.40 : i == 2 ? 0.42 : 0.38) * above / r;
   }
   return 1.0 / (1.0 + shut);
@@ -213,18 +211,44 @@ const SURFACE = /* glsl */ `
   float f = h / PRINT_LAYER, wf = fwidth(f);
   float near_ = 1.0 - smoothstep(0.25, 0.8, wf);
   vec3 side = abs(PRINT_UP.z) > 0.5 ? vec3(1.0, 1.0, 0.0) : vec3(1.0, 0.0, 1.0);
-  float along = dot(vObj, side) * 0.06;
-  float band = noise1(f * 0.9 + along) * near_ + noise1(f * 0.21 + along * 2.0 + 31.0) * 0.9 * (1.0 - smoothstep(0.4, 1.6, wf * 0.21)) + noise1(f * 0.045 + along + 7.0) * 0.8;
+  // every layer is dead level; only how much it shines differs a little from one to the next
+  float band = noise1(floor(f) * 7.31) * near_ + noise1(f * 0.21 + 31.0) * 0.5 * (1.0 - smoothstep(0.4, 1.6, wf * 0.21)) + 0.75 - 0.5 * near_;
   float g = dot(vObj, side * vec3(1.0, 1.0, -1.0) * 0.7071) / PRINT_RASTER;
   if (abs(PRINT_UP.z) > 0.5) g = (vObj.x - vObj.y) * 0.7071 / PRINT_RASTER;
   float wg = fwidth(g), nearg = 1.0 - smoothstep(0.25, 0.8, wg);
   float rband = noise1(g * 0.8) * nearg + noise1(g * 0.17 + 3.0) * 0.8 * (1.0 - smoothstep(0.4, 1.6, wg * 0.17));
-  vec3 tilt = PRINT_UP * (sin((fract(f) - 0.5) * 3.14159) * 0.34 * near_ + (band - 1.2) * 0.10) * (1.0 - flat_)
-            + normalize(vec3(1.0, -1.0, 0.0)) * (sin((fract(g) - 0.5) * 3.14159) * 0.10 * nearg + (rband - 0.7) * 0.05) * flat_ * step(0.5, abs(PRINT_UP.z));
+  // the strands of the top layer, and through it those of the layer below, which run the other way
+  float g2 = (vObj.x + vObj.y) * 0.7071 / PRINT_RASTER, wg2 = fwidth(g2), near2 = 1.0 - smoothstep(0.25, 0.8, wg2);
+  float below = (0.5 + 0.5 * cos((fract(g2) - 0.5) * 6.28318)) * near2 * step(0.5, abs(PRINT_UP.z));
+  float strand = (0.5 + 0.5 * cos((fract(g) - 0.5) * 6.28318)) * nearg;
+  // now and then a strand catches the light
+  float along = PRINT_UP.z > 0.5 ? (vObj.x + vObj.y) * 0.22 : vObj.z * 0.22;
+  float spark = smoothstep(0.62, 0.95, noise3(vec3(floor(g) * 1.37, along, 2.0))) * nearg * flat_
+              + smoothstep(0.62, 0.95, noise3(vec3(floor(f) * 1.91, (on.x > on.y ? vObj.y : vObj.x) * 0.06, 7.0))) * near_ * (1.0 - flat_);
+  vec3 tilt = PRINT_UP * (sin((fract(f) - 0.5) * 3.14159) * 0.34 * near_ + (band - 1.0) * 0.07) * (1.0 - flat_)
+            + normalize(vec3(1.0, -1.0, 0.0)) * (sin((fract(g) - 0.5) * 3.14159) * PRINT_FILL * nearg + (rband - 0.7) * 0.05) * flat_ * step(0.5, abs(PRINT_UP.z));
   normal = normalize(normal + normalMatrix * tilt);
-  float tone = mix((band - 1.2) * 0.075, (rband - 0.7) * 0.09, flat_);
+  float tone = mix((band - 1.0) * 0.045, (rband - 0.7) * 0.05, flat_);
+  #ifdef SILK
+    tone += flat_ * (0.16 * (strand - 0.5) * nearg + 0.12 * (below - 0.5) * near2) + (1.0 - flat_) * 0.10 * (band - 1.0);
+    roughnessFactor = clamp(roughnessFactor + 0.10 * (0.5 - spark), 0.12, 1.0);
+    gSpark = spark;
+  #endif
   diffuseColor.rgb *= 1.0 + tone;
   gTone = tone;
+}
+#elif defined(MAT)
+{
+  // Desk mat: a fine woven top, too small to see from afar.
+  vec2 q = vW.xy * 2.4; float w = length(fwidth(q)), a = 1.0 - smoothstep(0.35, 1.1, w);
+  float weave = sin(q.x * 6.2832) * sin(q.y * 6.2832);
+  float worn = noise3(vec3(vW.xy * 0.02, 1.0)) - 0.5, speck = noise3(vec3(vW.xy * 1.7, 5.0)) - 0.5;
+  normal = normalize(normal + normalMatrix * vec3(cos(q.x * 6.2832), cos(q.y * 6.2832), 0.0) * 0.10 * a);
+  // printed with contour lines, like a map
+  float hill = noise3(vec3(vW.xy * 0.011, 3.0)) * 6.0 + noise3(vec3(vW.xy * 0.027, 9.0)) * 1.4, wh = length(vec2(dFdx(hill), dFdy(hill))), px = 0.7 * length(fwidth(vW.xy));
+  float line = 1.0 - smoothstep(-0.7, 0.7, (0.5 - abs(fract(hill) - 0.5)) / max(wh, 1e-4) - 0.45 / px);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.205, 0.215), line * 0.5 * smoothstep(0.012, 0.03, wh / px) * (1.0 - smoothstep(0.2, 0.5, wh)));
+  diffuseColor.rgb *= 1.0 + 0.10 * weave * a + 0.05 * worn + 0.07 * speck * (1.0 - smoothstep(0.5, 1.6, length(fwidth(vW.xy * 1.7))));
 }
 #elif defined(TURNED)
 {
@@ -258,7 +282,7 @@ float open_, occ;
   vec3 bounce = uFloorLight * mix(0.35, 1.0, open_);
   iblIrradiance = mix(bounce, uAmbient * open_, smoothstep(-0.9, 0.9, wn.z)) * PI;
   float shine = smoothstep(0.02, 0.62, occ);
-  radiance *= mix(0.10, 1.12, shine);
+  radiance *= mix(0.10, 1.12, shine) * mix(0.55, 1.0, min(1.0, gLit));
   #ifdef USE_CLEARCOAT
     clearcoatRadiance *= mix(0.08, 1.0, shine);
   #endif
@@ -267,6 +291,14 @@ float open_, occ;
 
 /** Printed shell: nearly opaque. Only what lies right behind the wall shows, as a soft darker patch. */
 const SEE_THROUGH = /* glsl */ `
+#ifdef SILK
+{
+  // Clear blue plastic: light runs inside the wall, so edges and thin places are paler and never quite dark.
+  float rim = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.5);
+  totalSpecular *= 1.0 + 1.6 * gSpark;
+  totalDiffuse += diffuseColor.rgb * (uAmbient * 0.55 * (0.35 + 0.65 * open_) + vec3(0.10) * gLit) * (0.35 + 0.9 * rim);
+}
+#endif
 #ifdef SHELL
 if (uHintOn > 0.5) {
   vec2 q = gl_FragCoord.xy / uBgSize; float sum = 0.0; vec3 c = vec3(0.0);
@@ -332,7 +364,7 @@ function patch(material: Material, u: PieceUniforms, key: string, o: PatchOption
     if (f.includes('#include <lights_fragment_begin>')) {
       f = f
         .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${LIGHT_DECL}`)
-        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nfloat gTone = 0.0;\n${SURFACE}`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nfloat gTone = 0.0, gSpark = 0.0;\n${SURFACE}`)
         .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${AFTER_LIGHTS}`)
         .replace('#include <transmission_fragment>', SEE_THROUGH)
         .replace(
@@ -421,14 +453,19 @@ export class Look {
       tuned.PRINT_RASTER = s.printed.raster;
       if (s.trans) {
         const arm = name.includes('arm');
-        m.color = new Color(arm ? '#5b9fe0' : '#5297db');
+        m.color = new Color(arm ? '#6ba2da' : '#639bd6');
         m.roughness = 0.3;
-        m.specularIntensity = 0.9;
+        m.specularIntensity = 1;
+        m.clearcoat = 0.35;
+        m.clearcoatRoughness = 0.22;
+        defines.SILK = '1';
+        tuned.PRINT_FILL = 0.26;
         defines.SHELL = arm ? '0.20' : '0.36';
         tuned.SOFT = 0.35;
-        tuned.CUT_COLOUR = new Color('#7db6ee');
+        tuned.CUT_COLOUR = new Color('#a9cdf2');
       } else {
         m.color = new Color('#cbe000');
+        tuned.PRINT_FILL = 0.08;
         m.roughness = 0.34;
         tuned.SOFT = 0.12;
         tuned.CUT_COLOUR = new Color('#e4f321');
@@ -460,10 +497,10 @@ export class Look {
     return m;
   }
 
-  /** The bench top. */
-  bench(u: PieceUniforms, wood: Texture): MeshPhysicalMaterial {
-    const m = new MeshPhysicalMaterial({ map: wood, roughness: 0.62, specularIntensity: 0.55 });
-    patch(m, u, 'floor', { floor: true, tuned: { SOFT: 0 } });
+  /** The desk mat. */
+  bench(u: PieceUniforms): MeshPhysicalMaterial {
+    const m = new MeshPhysicalMaterial({ color: MAT, roughness: 0.8, specularIntensity: 0.4 });
+    patch(m, u, 'floor', { floor: true, defines: { MAT: '1' }, tuned: { SOFT: 0 } });
     return m;
   }
 
@@ -471,6 +508,9 @@ export class Look {
     for (const t of this.textures.values()) t.dispose();
   }
 }
+
+/** Colour of the desk mat. */
+const MAT = new Color('#33363b');
 
 /** Backdrop drawn first, so that the clear plastic has something to show. */
 export function backdrop(): Mesh {
@@ -536,7 +576,7 @@ export function backdropLight(css: string, exposure: number): Color {
 }
 
 /** Averages frames, then writes the picture with the Khronos neutral tone curve. */
-export const screenVertex = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const screenVertex = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 export const finalMaterial = (): ShaderMaterial =>
   new ShaderMaterial({
     depthTest: false,
@@ -595,47 +635,3 @@ export const heightMaterial = (u: PieceUniforms, cable: boolean): ShaderMaterial
       }`,
     fragmentShader: 'varying float vZ; void main() { float z = clamp(vZ, 0.0, 255.0) / 256.0; gl_FragColor = vec4(z, z * z, 1.0 - z, 1.0); }',
   });
-
-export const WOOD_MM = 1024;
-/** Boards of pale beech, glued side by side. Painted once at the start. */
-export function wood(renderer: WebGLRenderer, fine: boolean): WebGLRenderTarget {
-  const t = new WebGLRenderTarget(fine ? 4096 : 2048, fine ? 2048 : 1024, { colorSpace: SRGBColorSpace, generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, wrapS: MirroredRepeatWrapping, wrapT: MirroredRepeatWrapping, depthBuffer: false });
-  const m = new ShaderMaterial({
-    depthTest: false,
-    vertexShader: screenVertex,
-    fragmentShader: /* glsl */ `
-      varying vec2 vUv;
-      float h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-      float n2(vec2 x) { vec2 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
-      float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * n2(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
-      void main() {
-        vec2 p = vUv * vec2(1024.0, 512.0);
-        float w = 64.0, row = floor(p.y / w), cut = h2(vec2(row, 3.0)) * 400.0, len = 460.0;
-        float col = floor((p.x + cut) / len); vec2 id = vec2(col, row);
-        float r1 = h2(id + 7.0), r2 = h2(id + 19.0);
-        vec2 q = vec2(p.x + r1 * 900.0, p.y + r2 * 700.0);
-        float bend = (fbm(q * vec2(0.004, 0.012)) - 0.5) * 26.0;
-        float ring = fbm(vec2(q.x * 0.0035, (q.y + bend) * (0.10 + 0.08 * r2)));
-        float lines = 0.5 + 0.5 * sin((q.y + bend * 1.6) * (0.9 + r1) + 6.0 * ring);
-        float fibre = fbm(vec2(q.x * 0.03, q.y * 2.6));
-        float pore = smoothstep(0.80, 0.95, n2(vec2(q.x * 0.16, q.y * 3.4))) * smoothstep(0.35, 0.7, n2(q * vec2(0.02, 0.2)));
-        vec3 light = vec3(0.70, 0.52, 0.345), dark = vec3(0.53, 0.355, 0.205);
-        float k = 0.55 * ring + 0.20 * lines * ring + 0.35 * (fibre - 0.4);
-        vec3 c = mix(light, dark, clamp(k, 0.0, 1.0));
-        c *= 0.90 + 0.20 * r1;
-        c = mix(c, c * vec3(1.03, 0.97, 0.90), r2);
-        c *= 1.0 - 0.22 * pore;
-        float e = min(fract(p.y / w), 1.0 - fract(p.y / w)) * w, e2 = min(fract((p.x + cut) / len), 1.0 - fract((p.x + cut) / len)) * len;
-        c *= mix(0.55, 1.0, smoothstep(0.0, 0.45, min(e, e2)));
-        gl_FragColor = vec4(c, 1.0);
-      }`,
-  });
-  const q = new Mesh(new PlaneGeometry(2, 2), m), was = renderer.getRenderTarget();
-  q.frustumCulled = false;
-  renderer.setRenderTarget(t);
-  renderer.render(q, new OrthographicCamera(-1, 1, 1, -1, 0, 1));
-  renderer.setRenderTarget(was);
-  q.geometry.dispose();
-  m.dispose();
-  return t;
-}

@@ -25,7 +25,6 @@ from mathutils import Matrix
 import dims as D
 import lib
 import parts
-import tools
 import wires
 from lib import TEX, join, tube
 
@@ -160,7 +159,7 @@ def main():
         laps.append(tube(f"lap-{c}", paths[f"coil-{c}"][0][i:j + 1], wires.RIBBON_OD / 2, bpy.data.materials[f"ribbon_{c}"], 10))
     W["hank"] = join("hank", [*laps, W.pop("coil-tie")])
 
-    A = {**P, **W, **tools.build()}
+    A = {**P, **W}
     tris, size = {}, {}
     bpy.context.view_layer.update()
     for k, o in A.items():
@@ -201,7 +200,7 @@ def main():
         "motor": D.COILS, "jack": D.JACK_LEADS,
         "board": [round(v, 3) for v in (*D.hole("A1"), D.PITCH)],
         "mm": {"axis": [D.PEND_X, 0, D.AXIS_Z], "arm": D.ARM_Z, "armZero": D.ARM_ZERO, "seam": D.LID_Z, "floor": D.FLOOR_TOP, "wall": [D.WALL_IN, D.WALL_OUT], "pcb": D.PCB_T, "boss": D.LID_BOSS, "ledge": D.PLATE_Z,
-               "jack": [D.BACK_PANEL["jack"][0], D.JACK["seat_y"], D.BACK_PANEL["jack"][1]], "switch": [D.BACK_PANEL["switch"][0], D.WALL_OUT, D.BACK_PANEL["switch"][1]], "usb": D.BACK_PANEL["usb"], "hold": tools.HOLD_Z},
+               "jack": [D.BACK_PANEL["jack"][0], D.JACK["seat_y"], D.BACK_PANEL["jack"][1]], "switch": [D.BACK_PANEL["switch"][0], D.WALL_OUT, D.BACK_PANEL["switch"][1]], "usb": D.BACK_PANEL["usb"]},
     }
     DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "rig.json").write_text(json.dumps(data, indent=1) + "\n")

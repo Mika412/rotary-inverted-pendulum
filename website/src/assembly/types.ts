@@ -1,4 +1,4 @@
-/** What a step is. `steps.ts` holds the words, `build.ts` the moves. */
+/** What a step is. `steps.ts` holds the words, `story.ts` the moves. */
 
 export type Driver = 'drv8825' | 'tmc2209';
 export type Vec3 = readonly [number, number, number];
@@ -45,5 +45,5 @@ export interface Step {
   wires?: (driver: Driver) => WireRow[];
   labels?: readonly Label[];
   /** The finished machine moves at the end of the step. */
-  play?: 'sweep' | 'balance';
+  play?: 'balance';
 }

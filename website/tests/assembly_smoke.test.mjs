@@ -104,7 +104,7 @@ async function run(name) {
     for (const step of STEPS.slice(0, -1).reverse()) await visit('[data-prev]', step);
     check('Back walks to the first step', wrong.length === 0, wrong.join(', '));
 
-    const middle = STEPS.findIndex((s) => s.id === 'driver');
+    const middle = STEPS.findIndex((s) => s.id === 'modules');
     await click(`[data-segment][href="#step-${STEPS[middle].id}"]`);
     check('a step opens from its link', await settled(STEPS[middle].id));
     check('the address follows', (await cdp.eval('location.hash')) === `#step-${STEPS[middle].id}`);
@@ -116,7 +116,7 @@ async function run(name) {
     await click('[data-choose="tmc2209"]');
     const after = await drawn();
     check('switching the driver changes the step text',
-      before !== after && after.includes('VM sits') && !after.includes('DRV8825'), after.slice(0, 200));
+      before !== after && after.includes('VM on the driver') && !after.includes('DRV8825'), after.slice(0, 200));
     await click('[data-choose="drv8825"]');
 
     for (const theme of ['light', 'dark']) {
@@ -125,7 +125,7 @@ async function run(name) {
       await shot(`${name}-${theme}`);
     }
 
-    check('a step in the address opens it', (await open(`${PAGE}#step-signal-wires`)) && (await settled('signal-wires')));
+    check('a step in the address opens it', (await open(`${PAGE}#step-wires`)) && (await settled('wires')));
     await shot(`${name}-wires`);
     if (view.mobile) {
       await click('[data-handle]');
