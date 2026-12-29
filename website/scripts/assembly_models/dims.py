@@ -170,8 +170,8 @@ BRIDGES_TMC2209 = []                                                            
 JACK_LEADS = {"GND": ["C7", "K20", "K19"], "+12 V": ["A6"]}       # leads from the jack (the 12 V one through the switch)
 ENCODER = {"SDA": ("E19", "white"), "SCL": ("F19", "yellow"), "VCC": ("J18", "red"), "GND": ("K18", "black")}
 # The motor cable is a ribbon of four, 1 m long. Its own order (photo) is red, blue,
-# green, black, and the two coils are the neighbouring pairs. No photo shows which way
-# round the plug sits on the header; the wrong way round makes the motor turn backwards.
+# green, black, and the two coils are the neighbouring pairs. The right way round on
+# the header turns the arm counter-clockwise, seen from above, for a positive motor angle.
 RIBBON = ["red", "blue", "green", "black"]
 COILS = dict(zip(("G3", "H3", "I3", "J3"), RIBBON))
 MOTOR_PLUG_ORDER = ["red", "black", "blue", "green"]               # photo, from the USB side

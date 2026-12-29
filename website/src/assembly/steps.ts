@@ -210,8 +210,8 @@ export const STEPS: readonly Step[] = [
     does: 'Wind the spare cable into a flat coil and tie it. Set it along the front wall and push the black plug onto the four pins beside the driver.',
     check: 'The switch is off, and the coil stays clear of the driver’s heat sink.',
     avoid: {
-      drv8825: 'The photos do not show which way round the black plug sits. If the arm later turns the wrong way, switch off and turn this plug around.',
-      tmc2209: 'The two wires of one motor coil belong side by side: one coil on G3 and H3, the other on I3 and J3. Find the pairs with a multimeter: only the wires of one coil are connected. On the original rig this plug had to be turned around when the TMC2209 replaced the DRV8825, which the picture does not show. If the arm later turns the wrong way, switch off and turn this plug around.',
+      drv8825: 'Seen from above, the first move of the `TestMotor` sketch must turn the arm counter-clockwise. If it turns clockwise, switch off and turn this plug around.',
+      tmc2209: 'The two wires of one motor coil belong side by side: one coil on G3 and H3, the other on I3 and J3. Find the pairs with a multimeter: only the wires of one coil are connected. The original rig needed this plug turned around when the TMC2209 replaced the DRV8825. Seen from above, the first move of the `TestMotor` sketch must turn the arm counter-clockwise. If it turns clockwise, switch off and turn this plug around.',
     },
     labels: [{ text: 'Black plug on G3 to J3', at: [9.8, 6, 25] }],
   },
