@@ -440,6 +440,9 @@ def electrolytic():
     return join("cap_electrolytic", [can, top, *legs])
 
 
+CAP_LEAN = 12
+
+
 def ceramic_cap():
     """Dipped teardrop, standing on two legs 5.08 mm apart along y."""
     y = mat("cap_yellow", "#dd9a1c", .28, coat=.6)
@@ -449,7 +452,7 @@ def ceramic_cap():
     for v in bm.verts:
         z = v.co.z
         k = 1 - .34 * max(0, -z) ** 1.5
-        v.co = Vector((v.co.x * 1.35 * k, v.co.y * 2.55 * k, z * 2.75))
+        v.co = Vector((v.co.x * 1.12 * k, v.co.y * 2.55 * k, z * 2.75))
     me = bpy.data.meshes.new("drop")
     bm.to_mesh(me); bm.free()
     o = bpy.data.objects.new("drop", me)
@@ -458,6 +461,10 @@ def ceramic_cap():
     me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
     bake(o, T((0, 0, 4.1)))
     legs = [tube("leg", smooth_path([(0, s * .9, 1.9), (0, s * 1.7, 1.2), (0, s * D.PITCH, .5), (0, s * D.PITCH, -2.6)], .3), .25, tin(), 8) for s in (-1, 1)]
+    lean = T((0, 0, .5)) @ Matrix.Rotation(math.radians(CAP_LEAN), 4, "Y") @ T((0, 0, -.5))          # away from the big one, or they would share the same place
+    bake(o, lean)
+    for v in [v for q in legs for v in q.data.vertices]:
+        v.co = v.co.lerp(lean @ v.co, min(1, max(0, (v.co.z - .5) / .7)))
     return join("cap_ceramic", [o, *legs])
 
 
@@ -677,9 +684,14 @@ def switch():
     tO = lathe("O", [(1.38, .03), (1.70, .03)], ink, 48)
     o.append(bake(tO, T((0, zc, zt(zc))) @ Matrix.Rotation(math.atan((zt(5) - zt(4))), 4, "X")))
     o.append(bake(box("I", (.40, 3.0, .02), (0, 0, .03), ink), T((0, -zc, zt(-zc))) @ Matrix.Rotation(math.atan(zt(-4) - zt(-5)), 4, "X")))
-    # snap ears on the sides, spade blades at the back
+    # snap ears on the sides
     o += [box("ear", (.9, 3.2, 6.0), (s * (S["body_d"] / 2 + .15), 0, -5.2), sat, .3, 1) for s in (-1, 1)]
-    o += [box("blade", (.8, 4.75, 7.5), (0, y, -S["body_l"] - 3.4), tin(), .15, 1) for y in (3.7, -3.7)]
+    # the two blades at the back lie flat, one above the other; each comes out of the body between two bent ears (photo)
+    w, t, l = S["blade"][0] / 2, S["blade"][1], S["blade"][2]
+    half = [(3.45, .4), (3.45, -1.25), (3.05, -1.6), (2.75, -1.35), (2.75, -.7), (w, -.7), (w, -l + .75), (w - .55, -l)]
+    for y in S["blade_z"]:
+        b = plate("blade", [*half, *((-x, z) for x, z in reversed(half))], [circle(0, -5.0, .7, 20)], -t / 2, t / 2, tin())
+        o.append(bake(b, T((-S["blade_x"], y, -S["body_l"])) @ Matrix.Rotation(pi / 2, 4, "X")))
     return join("switch", o)
 
 

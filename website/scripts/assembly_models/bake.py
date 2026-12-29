@@ -7,9 +7,12 @@
 A wire bends as its copper and its jacket let it (rod.py), keeps its length, has
 weight, keeps part of every bend, and is pushed out of everything it touches, as
 printed and as measured. It has no swing: it lies the way a wire lies that is moved
-slowly by hand. The check then reads the stored file, as the page does, and holds
-every moving part and every wire against everything else, thirty times a second.
-Both drivers are in the way, as the file serves both.
+slowly by hand. Both drivers are in the way, as the file serves both.
+
+The check then reads the stored file, as the page does, and thirty times a second
+looks for parts that go through each other and for wires that are stretched or
+kinked. Whether a wire goes through anything is for look.py, which looks at the
+wires as they are drawn.
 
 `--check` only checks. `--only=encoder` works out one wire and keeps the others.
 """
@@ -19,7 +22,6 @@ import json
 import multiprocessing as mp
 import sys
 import time
-from itertools import combinations
 from pathlib import Path
 
 import numpy as np
@@ -29,57 +31,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import solids as M  # noqa: E402
 from rod import Rod  # noqa: E402
 
-GAP = .12                                        # air left round a wire, mm
-OWN = {                                          # what each wire is fixed to: there its ends go in
-    "encoder": ("encoder-socket-power", "encoder-socket-i2c", "protoboard", "as5600"),
-    "motor-a": ("motor-plug", "hank", "motor"), "motor-b": ("coil-plug", "hank", "header-coil"),
-    "power-in": ("jack", "spade-in", "sleeve-in", "switch"), "power-switched": ("protoboard", "spade-switched", "sleeve-switched", "switch"),
-    **{k: ("protoboard", "jack", "nano-socket-a", "nano-socket-d") for k in ("gnd-board", "gnd-loop-1", "gnd-loop-2")}}
+GAP = .2                                         # air left round a wire, mm
+OWN = {                                          # what each wire is fixed to: over how many mm from its start (+) or its end (-) it may go in
+    "encoder": {"encoder-socket-power": -28, "encoder-socket-i2c": -28, "as5600": -28, "protoboard": 4, "board-wires": 3},
+    "motor-a": {"motor-plug": 6, "motor": 6, "hank": -4}, "motor-b": {"hank": 4, "coil-plug": -6, "header-coil": -6},
+    "power-in": {"jack": 6, "spade-in": -20, "sleeve-in": -20}, "power-switched": {"protoboard": 4, "spade-switched": -20, "sleeve-switched": -20},
+    "gnd-board": {"jack": 6, "protoboard": -4}, **{k: {"jack": 6, "protoboard": -4, "nano-socket-a": -3} for k in ("gnd-loop-1", "gnd-loop-2")}}
 HAND = 12                                        # how firmly a wire is bent by hand, mN/mm
 SUB = 1.6                                        # the most anything moves between two looks at what is in the way, mm
-ORDER = [["gnd-board", "gnd-loop-1", "motor-b"], ["gnd-loop-2", "power-switched"], ["power-in", "motor-a"], ["encoder"]]        # each group keeps clear of those before it
+ORDER = [["gnd-board", "motor-b"], ["gnd-loop-2"], ["gnd-loop-1", "power-switched"], ["power-in", "motor-a"], ["encoder"]]        # each group keeps clear of those before it: the first in place come first
 DATA = {}
 
 
-def near(p, r, poses, own, ends, push):
-    """Push the points p (radius r) out of the parts. With push=False: how deep each one is."""
-    deep = np.zeros(len(p))
-    who = [""] * len(p)
-    lo, hi = p.min(0) - r, p.max(0) + r
-    for k, (pos, R) in poses.items():
-        tree, _, a, b = M.PARTS[k]
-        c, h = (a + b) / 2, (b - a) / 2
-        m, e = R @ c + pos, np.abs(R) @ h
-        if (lo > m + e).any() or (hi < m - e).any():
-            continue
-        q = (p - pos) @ R
-        for i in np.flatnonzero(((q > a - r) & (q < b + r)).all(1)):
-            if k in own and ends[i]:
-                continue
-            co, n, _, d = tree.find_nearest(q[i].tolist(), r + 6)
-            if co is None:
-                continue
-            v = q[i] - np.array(co)
-            inn = v @ np.array(n) < 0 and M.inside(tree, q[i].tolist())
-            if not inn and d >= r:
-                continue
-            by = r + d if inn else r - d
-            if by > deep[i]:
-                deep[i], who[i] = by, k
-            if push:
-                u = -v / d if inn and d > 1e-6 else v / d if d > 1e-6 else np.array(n)
-                q[i] += u * by
-                p[i] = R @ q[i] + pos
-    return deep, who
+def contacts(x, rad, poses, own, other, reach):
+    """What a wire is near to, as flat walls: point, share of it (the rest is the next one's), way out, and where along that way the wall is.
 
-
-def contacts(x, r, poses, own, ends, other, reach):
-    """What a wire is near to, as flat walls: point, share of it (the rest is the next one's), way out, and where along that way the wall is."""
+    `rad`: its radius at every point. `own`: for the parts it is fixed to, which points may be in them."""
     n = len(x)
+    R_ = np.empty(2 * n - 1)
+    R_[::2], R_[1::2] = rad, (rad[1:] + rad[:-1]) / 2
     p = np.empty((2 * n - 1, 3))
     p[::2], p[1::2] = x, (x[1:] + x[:-1]) / 2
     I, share = np.arange(2 * n - 1) // 2, np.where(np.arange(2 * n - 1) % 2, .5, 1.)
-    end = ends[I]
     out = []
     lo, hi = p.min(0) - reach, p.max(0) + reach
     for k, (pos, R) in poses.items():
@@ -89,6 +62,7 @@ def contacts(x, r, poses, own, ends, other, reach):
             continue
         q = (p - pos) @ R
         over = np.zeros(len(p), bool)
+        skip = own[k][I] if k in own else over
         if k == "base":
             # over the edge of a wall it lies on the rim, whichever side of the wall is nearer
             for ax in (0, 1):
@@ -98,22 +72,22 @@ def contacts(x, r, poses, own, ends, other, reach):
                         f = s[i] / (s[i] - s[i + 1])
                         c_ = q[2 * i] * (1 - f) + q[2 * i + 2] * f
                         if abs(c_[1 - ax]) < 43.6 and c_[2] < 70 + reach and c_[2] > 6:
-                            out.append((i, 1 - f, *R[:, 2], R[:, 2] @ pos + 70 + r))
+                            out.append((i, 1 - f, *R[:, 2], R[:, 2] @ pos + 70 + rad[i]))
                             over[max(0, 2 * i - 2):2 * i + 5] = True
                             for way in (-1, 1):          # and so does what runs along the top of the wall
                                 j = i if way < 0 else i + 1
                                 while 0 <= j < n and abs(q[2 * j, ax] - w) < 1.25 and q[2 * j, 2] > 60:
-                                    out.append((j, 1., *R[:, 2], R[:, 2] @ pos + 70 + r))
+                                    out.append((j, 1., *R[:, 2], R[:, 2] @ pos + 70 + rad[j]))
                                     over[max(0, 2 * j - 1):2 * j + 2] = True
                                     j += way
             for i in np.flatnonzero(over):               # with solid wall right below, it lies on that
                 hit = tree.ray_cast((q[i, 0], q[i, 1], 90.), (0., 0., -1.))[0]
                 if hit is not None and hit[2] > 69:
-                    out.append((I[i], share[i], *R[:, 2], R[:, 2] @ pos + hit[2] + r))
+                    out.append((I[i], share[i], *R[:, 2], R[:, 2] @ pos + hit[2] + R_[i]))
                 else:
                     over[i] = False                      # beside the wall: its side counts as usual
         for i in np.flatnonzero(~over & ((q > a - reach) & (q < b + reach)).all(1)):
-            if k in own and end[i]:
+            if skip[i]:
                 continue
             co, nm, _, d = tree.find_nearest(q[i].tolist(), reach + 4)
             if co is None:
@@ -126,18 +100,16 @@ def contacts(x, r, poses, own, ends, other, reach):
             else:
                 u = v / d if d > 1e-6 else np.array(nm)
             u = R @ u
-            out.append((I[i], share[i], *u, u @ p[i] - d + r))
+            out.append((I[i], share[i], *u, u @ p[i] - d + R_[i]))
     if other is not None:
-        tree, X, rad = other
-        for i, near_ in enumerate(tree.query_ball_point(p, r + 1.3 + 1.5)):
-            if not near_ or end[i]:
-                continue
-            for j in sorted(near_, key=lambda j: np.linalg.norm(p[i] - X[j]) - rad[j])[:2]:
+        tree, X, far = other
+        for i, near_ in enumerate(tree.query_ball_point(p, R_ + far.max() + 1.5)):
+            for j in sorted(near_, key=lambda j: np.linalg.norm(p[i] - X[j]) - far[j])[:2]:
                 v = p[i] - X[j]
                 d = np.linalg.norm(v)
-                if 1e-6 < d < r + rad[j] + 1.5:
-                    out.append((I[i], share[i], *(v / d), v @ X[j] / d + r + rad[j]))
-    out += [(i, 1., 0., 0., 1., r) for i in range(n)]                                                # the mat
+                if 1e-6 < d < R_[i] + far[j] + 1.5:
+                    out.append((I[i], share[i], *(v / d), v @ X[j] / d + R_[i] + far[j]))
+    out += [(i, 1., 0., 0., 1., rad[i]) for i in range(n)]                                                # the mat
     return np.array(out).reshape(-1, 6)
 
 
@@ -173,11 +145,12 @@ class Wire:
 
     def __init__(self, name, f):
         G, s = DATA["ropes"][name], f["ropes"][name]
-        self.name, self.g, self.r = name, G["gap"], G["r"] + GAP
+        self.name, self.g = name, G["gap"]
         aim = np.array(G.get("start") or s["aim"]).reshape(-1, 3)
-        self.rod = Rod(aim, self.g, self.r, name)
+        self.rod = Rod(aim, self.g, max(G["r"]) + GAP, name)
         self.n = len(aim)
-        self.ends = np.minimum(np.arange(self.n), np.arange(self.n)[::-1]) * self.g < 16
+        s_ = np.arange(self.n) * self.g
+        self.own = {k: s_ < l if l > 0 else s_[-1] - s_ < -l for k, l in OWN[name].items()}
         self.had = np.zeros(self.n)
         self.was = f
         for _ in range(6):
@@ -229,12 +202,13 @@ class Wire:
                 continue
             poses = blend(self.was["at"], f["at"], u)
             poses = {k: v for k, v in poses.items() if k in M.PARTS}
-            C = contacts(self.rod.x, self.r, poses, OWN.get(self.name, ()), self.ends, other, 3)
+            r = thick(self.name, now)
+            C = contacts(self.rod.x, r, poses, self.own, other, 3)
             seen = C[:0]
             for _ in range(6):                       # looked at again until it is really clear of everything
                 x = self.rod.x.copy()
                 self.rod.settle(fixed, to, hand, to, wall(np.vstack([C, seen])), slow=slow)
-                seen, C = C, contacts(self.rod.x, self.r, poses, OWN.get(self.name, ()), self.ends, other, 3)
+                seen, C = C, contacts(self.rod.x, r, poses, self.own, other, 3)
                 if np.linalg.norm(self.rod.x - x, axis=1).max() < 2.5 and not any((deep > .12).any() for *_, deep in wall(C)(self.rod.x)):
                     break
         self.had, self.was = pull, f
@@ -243,15 +217,25 @@ class Wire:
 
     def touched(self, f, other):
         poses = {k: (np.array(v[:3]), M.rot(v[3:])) for k, v in f["at"].items() if k in f["moving"] and k in M.PARTS}
-        return any((deep > .12).any() for *_, deep in wall(contacts(self.rod.x, self.r, poses, OWN.get(self.name, ()), self.ends, other, 1))(self.rod.x))
+        return any((deep > .12).any() for *_, deep in wall(contacts(self.rod.x, thick(self.name, self.had), poses, self.own, other, 1))(self.rod.x))
 
 
-def lines(X, names):
+def thick(name, pull):
+    """How much room a wire takes at each point: a cable that is pressed into its place is flatter there than one that hangs loose."""
+    G = DATA["ropes"][name]
+    k = np.clip((np.asarray(pull) - .9) / .1, 0, 1)
+    r = np.array(G["r"]) * (1 - k) + np.minimum(G["r"], G["flat"]) * k + GAP
+    if name[:3] == "gnd":                         # three leads held side by side: they do touch
+        r[np.arange(len(r)) * G["gap"] < 12.5] -= GAP - .05
+    return r
+
+
+def lines(X, f):
     P, r = [], []
-    for k in names:
-        x = X[k]
+    for k, x in X.items():
         P += [x, (x[1:] + x[:-1]) / 2]
-        r += [np.full(2 * len(x) - 1, DATA["ropes"][k]["r"] + GAP)]
+        q = thick(k, f["ropes"][k]["pull"])
+        r += [q, np.maximum(q[1:], q[:-1])]
     return (cKDTree(np.vstack(P)), np.vstack(P), np.concatenate(r)) if P else None
 
 
@@ -262,7 +246,7 @@ def bake(job):
     def lie(f):                                      # the other wires, as far as it is known how they lie
         X = {k: at(before[k]["t"], before[k]["x"], f["t"]) for k in before}
         X.update({k: np.array(v["aim"]).reshape(-1, 3) for k, v in f["ropes"].items() if k != name and k not in X and min(v["pull"]) > .995})
-        return lines(X, list(X))
+        return lines(X, f)
     w = Wire(name, frames[0])
     T, X = [], []
     was, calm = None, 0
@@ -310,10 +294,10 @@ def check(job):
             key = tuple(sorted((a, b)))
             d, p = M.pair(a, b, O)
             fit = M.pair(*key, H)[0] if d > .3 else 0          # a press fit is as tight on its way in
-            if d > max(.5, fit + .15):
+            if d > max(.6 if "switch" in key else .5, fit + .15):              # the switch snaps in past its ears
                 out.append((f["step"], a, b, float(d), f["t"], np.round(p, 0).tolist()))
     for name, x in X.items():
-        g, r = DATA["ropes"][name]["gap"], DATA["ropes"][name]["r"]
+        g = DATA["ropes"][name]["gap"]
         L = np.linalg.norm(np.diff(x, axis=0), axis=1)
         few = np.convolve(L, np.ones(4) / 4, "valid")               # over a centimetre: single links are too short to see
         if few.max() > 1.12 * g or L.max() > 1.5 * g:
@@ -325,38 +309,14 @@ def check(job):
         if turn.max() > 100:
             i = int(turn.argmax()) + 1
             out.append((f["step"], name, "(kink) /100", float(turn.max() / 100), f["t"], [i] + np.round(x[i], 0).tolist()))
-        m = np.empty((2 * len(x) - 1, 3))
-        m[::2], m[1::2] = x, (x[1:] + x[:-1]) / 2
-        end = np.minimum(np.arange(len(m)), np.arange(len(m))[::-1]) * g / 2 < 16
-        # at home in the rig: checked there by check.py
-        s = f["ropes"][name]
-        home = (np.array(s["pull"]) > .995) & (np.linalg.norm(x - np.array(s["aim"]).reshape(-1, 3), axis=1) < .1)
-        still = np.repeat(home, 2)[:-1] & np.r_[np.repeat(home[1:], 2), True][:len(m)]
-        P = O
-        deep, who = near(m.copy(), r, P, OWN.get(name, ()), end, False)
-        deep[still] = 0
-        for k in set(who) - {""}:
-            i = max((i for i in range(len(m)) if who[i] == k), key=lambda i: deep[i])
-            if deep[i] > .3:
-                out.append((f["step"], name, k, float(deep[i]), f["t"], [i // 2] + np.round(m[i], 0).tolist()))
-        if m[:, 2].min() < r - .2:
-            out.append((f["step"], name, "(mat)", float(r - m[:, 2].min()), f["t"], []))
-    for a, b in combinations(X, 2):
-        u, v = X[a], X[b]
-        if a[:3] == b[:3] == "gnd":                     # these meet in one sleeve at the jack
-            u, v = u[7:], v[7:]
-        d, _ = cKDTree(v).query(u)
-        if d.min() > 4:
-            continue
-        by = DATA["ropes"][a]["r"] + DATA["ropes"][b]["r"] - d.min()
-        if by > .35:
-            out.append((f["step"], a, b, float(by), f["t"], np.round(u[d.argmin()], 0).tolist()))
     return out
 
 
 def main():
     src, dst = sys.argv[1:3]
     DATA.update(json.loads(Path(src).read_text()))
+    for f in (*DATA["frames"], *DATA["swing"]):
+        f["at"]["board-wires"] = f["at"]["protoboard"]
     clock = time.time()
     M.load()
     print(f"loaded {time.time() - clock:.1f} s")

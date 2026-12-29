@@ -72,6 +72,11 @@ def wiring():
         same("jack +12 V", D.CAP_ELEC["plus"], "switched 12 V to capacitor (+)")
         for h, p in zip(D.COIL_HEADER, table["motor"][2:6]):
             same(h, d("motor", p), f"motor header to {p}")
+        # the motor's coils are red with blue and green with black; the letter of a driver pin is its coil
+        coils = {}
+        for h, p in zip(D.COIL_HEADER, table["motor"][2:6]):
+            coils.setdefault(p[-1], set()).add(D.COILS[h])
+        expect(sorted(map(sorted, coils.values())) == [["black", "green"], ["blue", "red"]], f"each motor coil on the two pins of one driver output: {coils}")
         if drv == "drv8825":
             for p in ("M0", "M1", "M2"):
                 same(n("A", "5V"), d("logic", p), f"1/32 step: {p} high")
@@ -155,7 +160,9 @@ def fit():
     for k, o in solids.items():
         o.data.calc_loop_triangles()
         T[k] = BVHTree.FromPolygons([o.matrix_world @ v.co for v in o.data.vertices], [t.vertices for t in o.data.loop_triangles])
-    meets = {("power-switched", "protoboard"), ("solder-side", "*"), ("coil-plug", "header-coil"), ("spade-switched", "switch"), ("spade-in", "switch"), ("sleeve-switched", "switch"), ("sleeve-in", "switch"), ("shrink-plus", "jack"), ("shrink-minus", "jack"), ("power-in", "jack"), ("gnd-loop-1", "nano-socket-a")}   # soldered or crimped together
+    meets = {("power-switched", "protoboard"), ("solder-side", "*"), ("coil-plug", "header-coil"), ("spade-switched", "switch"), ("spade-in", "switch"), ("sleeve-switched", "switch"), ("sleeve-in", "switch"), ("shrink-plus", "jack"), ("shrink-minus", "jack"), ("power-in", "jack"), ("gnd-loop-1", "nano-socket-a"),
+             ("gnd-board", "jack"), ("gnd-loop-1", "jack"), ("gnd-loop-2", "jack"),                         # soldered or crimped together
+             ("gnd-board", "driver-socket-logic")}                                                          # lies against it: clash() says how closely
     for n, o in W.items():
         o.data.calc_loop_triangles()
         t = BVHTree.FromPolygons([o.matrix_world @ v.co for v in o.data.vertices], [x.vertices for x in o.data.loop_triangles])
@@ -200,7 +207,7 @@ def clash(limit=.06):
                     deep[np.abs(sa[u] - sa[v]) < 6 * ra[u]] = 0
                 for x, y, sx in ((a, b, sa[u]), (b, a, sb[v])):
                     if y in runs[x].mates:
-                        deep[sx < 5.5] = 0               # thin leads start together inside one sleeve
+                        deep[sx < 12] = 0                # thin leads start together inside one sleeve
                 if a != b:                               # two wires soldered into one hole from either side
                     deep[(np.minimum(sa[u], sa[-1] - sa[u]) < 2.5) & (np.minimum(sb[v], sb[-1] - sb[v]) < 2.5)] = 0
                 if len(deep) and deep.max() > limit:

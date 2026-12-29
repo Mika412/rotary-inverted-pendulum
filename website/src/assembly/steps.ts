@@ -165,7 +165,7 @@ export const STEPS: readonly Step[] = [
     title: 'Connect the jack and the switch',
     next: 'set the motor current',
     needs: ['leads'],
-    does: 'Slide heat shrink onto the wires first. Solder the three thin black leads together to the jack’s outer contact, and the red lead to its centre contact, and shrink the sleeves over the joints. Then push the two spades onto the switch.',
+    does: 'Hold the three thin black leads side by side and slide the black heat shrink over them. Solder them to the jack’s outer contact, then slide the sleeve over the joint and shrink it. Do the same with the red lead and the centre contact. Then push the spades onto the two flat blades of the switch, red below and black above.',
     check: 'With a multimeter: A6 and C7 are not connected. The jack’s centre connects to A6 only when the switch is on.',
     avoid: 'The supply needs its plus on the centre of the plug. Look for the polarity symbol on its label: the other way round, it can destroy the driver and the Nano.',
     wires: () => [
@@ -211,7 +211,7 @@ export const STEPS: readonly Step[] = [
     check: 'The switch is off, and the coil stays clear of the driver’s heat sink.',
     avoid: {
       drv8825: 'The photos do not show which way round the black plug sits. If the arm later turns the wrong way, switch off and turn this plug around.',
-      tmc2209: 'The TMC2209 orders the coils differently. On the original rig, turning this plug around from its DRV8825 position worked. The picture does not show that, so check your coils as the [electronics page](/build/electronics/#wiring--not-a-like-for-like-pin-swap) explains.',
+      tmc2209: 'The two wires of one motor coil belong side by side: one coil on G3 and H3, the other on I3 and J3. Find the pairs with a multimeter: only the wires of one coil are connected. On the original rig this plug had to be turned around when the TMC2209 replaced the DRV8825, which the picture does not show. If the arm later turns the wrong way, switch off and turn this plug around.',
     },
     labels: [{ text: 'Black plug on G3 to J3', at: [9.8, 6, 25] }],
   },

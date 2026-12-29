@@ -130,7 +130,8 @@ COIN = {"d": 25.91, "h": 2.03, "z": 64.0}                  # spec: UK 2p
 # --- panel parts -------------------------------------------------------------
 JACK = {"flange_d": 9.8, "flange_t": 3.0, "thread_d": 7.8, "flat": 6.7, "nut_af": 11.0, "nut_t": 2.4,
         "seat_y": 40.6, "boss_y": 38.6}
-SWITCH = {"bezel_d": 23.2, "bezel_t": 2.4, "body_d": 19.8, "body_l": 13.5, "rocker_d": 15.8}
+SWITCH = {"bezel_d": 23.2, "bezel_t": 2.4, "body_d": 19.8, "body_l": 13.5, "rocker_d": 15.8,
+          "blade": (4.75, .8, 7.15), "blade_x": 1.0, "blade_z": (5.4, -1.3)}       # photos: both blades lie flat, one above the other
 
 FEET = [(-35.0, -35.0), (-35.0, 35.0), (35.0, -35.0), (35.0, 35.0)]   # mesh recesses, 9 x 9 x 1
 

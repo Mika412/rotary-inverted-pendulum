@@ -3,8 +3,8 @@
  * their ends are and what draws them to a place come from the timeline. Gives the
  * drawing code one centre line and one direction per point of every wire.
  */
-import { Vector3 } from 'three';
-import { centreline, even, LOOSE, NODES, SLEEVES, type Build, type Sleeve, type WireFile } from './build.ts';
+import { Quaternion, Vector3 } from 'three';
+import { abreast, centreline, even, LOOSE, NODES, SLEEVES, STIFF, type Build, type Sleeve, type WireFile } from './build.ts';
 import type { Pose } from './timeline.ts';
 
 /** One tube to draw: `n` points as x, y, z, radius, and the direction its section is measured from. */
@@ -52,56 +52,130 @@ function carry(p: Float64Array, n: number, first: Vector3, out: Float64Array): v
   }
 }
 
-/**
- * Four twisted wires, as they are while nothing presses them flat: the same turns
- * as in the finished rig, carried on at an even pitch through the stretch that lies
- * side by side in the groove of the arm. `own` tells where they fan out to their holes.
- */
-function evenTwist(home: Float32Array[], m: number): { off: Float32Array[]; own: Float32Array } {
-  const turn = new Float64Array(m).fill(NaN), good: number[] = [];
-  // measured from their own middle
-  const across = (j: number) => {
-    let y = 0, z = 0;
-    for (const o of home) { y += o[3 * j + 1] / home.length; z += o[3 * j + 2] / home.length; }
-    return home.map((o) => [o[3 * j + 1] - y, o[3 * j + 2] - z]);
-  };
-  const wide = (j: number) => Math.max(...across(j).map(([y, z]) => Math.hypot(y, z)));
+/** How wires that run together lie across their common line, at each of its points. Angles in the direction frames of the finished rig. */
+interface Lay {
+  /** Distance of neighbours. */
+  gap: number;
+  /** Direction of their row, in the finished rig and while the cable hangs loose. */
+  turn: [Float64Array, Float64Array];
+  /** The first of these without its sudden changes. */
+  calm: Float64Array;
+  /** Angle between neighbours: 0 side by side, a quarter turn as a twisted cable. */
+  curl: [Float64Array, Float64Array];
+  /** What is left to their real places, y and z per wire. */
+  rest: [Float64Array, Float64Array];
+  /** Where they are always as in the finished rig: at their holes and plugs. */
+  own: Float64Array;
+  /** Points of the line over which a turn runs out. */
+  ease: number;
+}
+
+/** Place of wire k of `many` in a row that is curled up by `curl`: neighbours stay `gap` apart, so none gets into another while it is rolled up or laid flat. */
+function inRow(k: number, many: number, gap: number, curl: number, out: { y: number; z: number }): void {
+  const a = (k - (many - 1) / 2) * curl, r = curl > 1e-3 ? gap / 2 / Math.sin(curl / 2) : 0;
+  if (!r) { out.y = (k - (many - 1) / 2) * gap; out.z = 0; return; }
+  let c = 0;
+  for (let i = 0; i < many; i++) c += Math.cos((i - (many - 1) / 2) * curl) / many;
+  out.y = r * Math.sin(a); out.z = r * (c - Math.cos(a));
+}
+
+const at2 = { y: 0, z: 0 };
+/** Works out the lay from the wires' places in the finished rig, `step` mm from point to point. */
+function layOf(home: Float32Array[], step: number, twisted: boolean, stub: [number, number]): Lay {
+  const many = home.length, m = home[0].length / 3, gap = twisted ? 0.655 : 1.27, H = twisted ? Math.PI / 2 : 0;
+  const turn = new Float64Array(m), curl = new Float64Array(m), rest = new Float64Array(2 * many * m);
+  const y = new Float64Array(many), z = new Float64Array(many);
   let was = 0;
   for (let j = 0; j < m; j++) {
-    const at = across(j);
-    if (at.some(([y, z]) => { const r = Math.hypot(y, z); return r < 0.4 || r > 0.5; })) continue;
-    let c = 0, s = 0;
-    at.forEach(([y, z], k) => { const a = Math.atan2(z, y) - (k * Math.PI) / 2; c += Math.cos(a); s += Math.sin(a); });
-    let a = Math.atan2(s, c);
-    const guess = good.length > 1 ? was + ((was - turn[good[0]]) / (good[good.length - 1] - good[0])) * (j - good[good.length - 1]) : was;
-    a += 2 * Math.PI * Math.round((guess - a) / (2 * Math.PI));
-    turn[j] = was = a;
-    good.push(j);
-  }
-  const i0 = good[0], i1 = good[good.length - 1], pitch = (turn[i1] - turn[i0]) / (i1 - i0);
-  const own = new Float32Array(m);
-  let first = 0, last = m - 1;
-  while (first < i0 && wide(first) > 1) first++;
-  while (last > i1 && wide(last) > 1.2) last--;
-  // it ends the way the wires part
-  let c = 0, s = 0;
-  across(last + 4).forEach(([y, z], k) => { const a = Math.atan2(z, y) - (k * Math.PI) / 2; c += Math.cos(a); s += Math.sin(a); });
-  const free = turn[i1] + pitch * (last - i1), end = free + Math.atan2(Math.sin(Math.atan2(s, c) - free), Math.cos(Math.atan2(s, c) - free));
-  for (let j = 0, k = 0; j < m; j++) {
-    if (j < i0) turn[j] = turn[i0] + pitch * (j - i0);
-    else if (j > i1) turn[j] = turn[i1] + ((end - turn[i1]) / (last - i1)) * (j - i1);
-    else if (Number.isNaN(turn[j])) {
-      while (good[k + 1] < j) k++;
-      turn[j] = turn[good[k]] + ((turn[good[k + 1]] - turn[good[k]]) * (j - good[k])) / (good[k + 1] - good[k]);
+    let my = 0, mz = 0;
+    for (const o of home) { my += o[3 * j + 1] / many; mz += o[3 * j + 2] / many; }
+    home.forEach((o, k) => { y[k] = o[3 * j + 1] - my; z[k] = o[3 * j + 2] - mz; });
+    // the curl and the direction that come nearest to it
+    let best = Infinity;
+    for (let q = 0; q <= (twisted ? 18 : 0); q++) {
+      const h = twisted ? (H * q) / 18 : 0;
+      let c = 0, s = 0, e = 0;
+      for (let k = 0; k < many; k++) { inRow(k, many, gap, h, at2); c += at2.y * y[k] + at2.z * z[k]; s += at2.y * z[k] - at2.z * y[k]; e += at2.y ** 2 + at2.z ** 2 + y[k] ** 2 + z[k] ** 2; }
+      e -= 2 * Math.hypot(c, s);
+      if (e < best - 1e-9) { best = e; curl[j] = h; turn[j] = Math.atan2(s, c); }
     }
-    own[j] = Math.max(1 - soft((j - first) / 8), soft((j - last + 8) / 8));
+    turn[j] += 2 * Math.PI * Math.round((was - turn[j]) / (2 * Math.PI));
+    was = turn[j];
+    const co = Math.cos(turn[j]), si = Math.sin(turn[j]);
+    for (let k = 0; k < many; k++) { inRow(k, many, gap, curl[j], at2); rest[2 * (k * m + j)] = co * (y[k] + my) + si * (z[k] + mz) - at2.y; rest[2 * (k * m + j) + 1] = -si * (y[k] + my) + co * (z[k] + mz) - at2.z; }
   }
-  const off = home.map((_, k) => {
-    const o = new Float32Array(3 * m);
-    for (let j = 0; j < m; j++) { const a = turn[j] + (k * Math.PI) / 2; o[3 * j + 1] = 0.45 * Math.cos(a); o[3 * j + 2] = 0.45 * Math.sin(a); }
-    return o;
-  });
-  return { off, own };
+  // the ends, where they part for their holes
+  let first = 0, last = m - 1;
+  if (twisted) { first = Math.round(stub[0] * m); last = Math.round((1 - stub[1]) * m); } else { first = Math.round(3 / step); last = m - 1 - first; }
+  const own = new Float64Array(m), loose = turn.slice(), rolled = new Float64Array(m).fill(H), spread = new Float64Array(2 * many * m);
+  for (let j = 0; j < m; j++) own[j] = Math.max(1 - soft((j - first) / 8), soft((j - last + 8) / 8));
+  // hanging loose it has as many turns as in the rig, spread evenly between the ends
+  for (let j = first; j <= last; j++) loose[j] = turn[first] + ((turn[last] - turn[first]) * (j - first)) / (last - first);
+  if (!twisted) {
+    // from the pins of a plug into a flat ribbon: as in the rig, but drawn together soon, and never into each other
+    const p = spread, near = (j: number) => soft((Math.min(j, m - 1 - j) * step - 4) / 14), want = new Float64Array(2 * many * m);
+    for (let k = 0; k < many; k++) for (let j = 0; j < m; j++) {
+      const i = 2 * (k * m + j), w = 1 - near(j);
+      inRow(k, many, gap, 0, at2);
+      for (const c of [0, 1]) p[i + c] = want[i + c] = (c ? at2.z : at2.y) + rest[i + c] * w;
+    }
+    for (let r = 0; r < 500; r++) {
+      if (r < 440) for (let k = 0; k < many; k++) for (let j = 1; j < m - 1; j++) for (const c of [0, 1]) {
+        const i = 2 * (k * m + j) + c;
+        p[i] += 0.25 * ((p[i - 2] + p[i + 2]) / 2 - p[i]) + 0.02 * (want[i] - p[i]);
+      }
+      for (let j = 0; j < m; j++) for (let a = 0; a < many; a++) for (let b = a + 1; b < many; b++) {
+        const u = 2 * (a * m + j), w = 2 * (b * m + j);
+        let dy = p[w] - p[u], dz = p[w + 1] - p[u + 1];
+        const d = Math.hypot(dy, dz) || 1e-6, f = (gap - d) / 2 / d;
+        if (f <= 0) continue;
+        dy *= f; dz *= f;
+        p[u] -= dy; p[u + 1] -= dz; p[w] += dy; p[w + 1] += dz;
+      }
+    }
+    for (let k = 0; k < many; k++) for (let j = 0; j < m; j++) { inRow(k, many, gap, 0, at2); p[2 * (k * m + j)] -= at2.y; p[2 * (k * m + j) + 1] -= at2.z; }
+  }
+  let calm = turn.slice();
+  for (let r = 0; r < 40; r++) calm = calm.map((x, j) => (calm[Math.max(0, j - 1)] + 2 * x + calm[Math.min(m - 1, j + 1)]) / 4);
+  return { gap, calm, turn: [turn, loose], curl: [curl, rolled], rest: [rest, spread], own, ease: (twisted ? 50 : 25) / step };
+}
+
+const gap3 = [0, 0, 0];
+/** Wires that run together and touch push each other aside, most of all the one that is not yet in its place: there, `fit` is 1. */
+function apart(p: Float64Array[], fit: Float64Array, wide: number): void {
+  const m = fit.length, W = 9;
+  // two that are both in their place share what is left
+  const free = (j: number) => 1.02 - fit[j];
+  for (let r = 0, deep = 1; r < 12 && deep > 0.004; r++) {
+    deep = 0;
+    for (let a = 0; a < p.length; a++) for (let b = 0; b < p.length; b++) {
+      if (a === b) continue;
+      const A = p[a], B = p[b];
+      for (let j = 0; j < m; j++) {
+        let near = 2 * wide * wide, k = -1;
+        for (let i = Math.max(0, j - W); i <= Math.min(m - 1, j + W); i++) {
+          const x = A[3 * j] - B[3 * i], y = A[3 * j + 1] - B[3 * i + 1], z = A[3 * j + 2] - B[3 * i + 2], d = x * x + y * y + z * z;
+          if (d < near) { near = d; k = i; }
+        }
+        if (k < 0) continue;
+        // the nearest place on the other wire is mostly between two of its points
+        let d = Infinity, i = 0, s = 0;
+        for (let q = Math.max(0, k - 1); q <= Math.min(m - 2, k); q++) {
+          let along = 0, long = 0, e = 0;
+          for (let c = 0; c < 3; c++) { const T = B[3 * q + 3 + c] - B[3 * q + c]; along += (A[3 * j + c] - B[3 * q + c]) * T; long += T * T; }
+          along = Math.max(0, Math.min(1, along / (long || 1)));
+          for (let c = 0; c < 3; c++) e += (A[3 * j + c] - B[3 * q + c] - along * (B[3 * q + 3 + c] - B[3 * q + c])) ** 2;
+          if (e < d) { d = e; i = q; s = along; }
+        }
+        d = Math.sqrt(d) || 1e-6;
+        if (d >= wide) continue;
+        deep = Math.max(deep, wide - d);
+        for (let c = 0; c < 3; c++) gap3[c] = A[3 * j + c] - B[3 * i + c] - s * (B[3 * i + 3 + c] - B[3 * i + c]);
+        const u = free(j), v = free(i) * (1 - s), w = free(i + 1) * s, by = (wide - d) / d / (u + v * (1 - s) + w * s);
+        for (let c = 0; c < 3; c++) { const e = gap3[c] * by; A[3 * j + c] += e * u; B[3 * i + c] -= e * v; B[3 * i + 3 + c] -= e * w; }
+      }
+    }
+  }
 }
 
 /** Smooth curve through `n` points, read at `m` equal places. */
@@ -151,21 +225,24 @@ interface Bundle {
   homeSide: Float64Array;
   /** Place of every wire across the bundle, in the direction frames of the finished rig. */
   off: Float32Array[];
-  /** The same for a cable that nothing presses flat. */
-  loose: { off: Float32Array[]; own: Float32Array } | null;
+  /** The same for several wires: how they lie across the bundle, held as in the rig or loose. */
+  lay: Lay | null;
   roll: Float64Array;
   strands: Strand[];
+  /** Where its wires are now, one list per wire. */
+  at: Float64Array[];
   tip: { a: { n: Vector3 }; b: { n: Vector3 } };
 }
 
 /** Bare metal at the ends, mm, and its radius. */
-const BARE: Record<string, [number, number, number]> = { 'power-switched': [2.2, 3, 0.8], 'power-in': [3, 3, 0.8], 'gnd-board': [2.5, 1.6, 0.3], 'gnd-loop-1': [2.5, 1.4, 0.3], 'gnd-loop-2': [2.5, 1.4, 0.3], encoder: [1.6, 0, 0.3], 'motor-a': [0, 0, 0.3], 'motor-b': [0, 0, 0.3] };
+const BARE: Record<string, [number, number, number]> = { 'power-switched': [2.2, 1.8, 0.8], 'power-in': [3, 1.8, 0.8], 'gnd-board': [2.5, 1.6, 0.3], 'gnd-loop-1': [2.5, 1.4, 0.3], 'gnd-loop-2': [2.5, 1.4, 0.3], encoder: [1.6, 0, 0.3], 'motor-a': [0, 0, 0.3], 'motor-b': [0, 0, 0.3] };
 
 export class Cables {
   private build: Build;
   readonly ropes: Rope[] = [];
   readonly strands: Strand[] = [];
   private readonly bundles = new Map<string, Bundle>();
+  private readonly turns = new Map<string, { t: number[]; at: Float64Array }>();
   private readonly board: { id: string; home: Float64Array; dir: Vector3; mid: Vector3; main: Strand; core: Strand; done: string }[] = [];
   private readonly sleeves: { s: Sleeve; strand: Strand }[] = [];
   poses = new Map<string, Pose>();
@@ -178,17 +255,17 @@ export class Cables {
     for (const id of LOOSE) {
       const list = file.ropes[id], n = NODES[id], m = list[0].at.length / 3;
       const home = centreline(list, n), many = list.length > 1;
-      const rope = new Rope(id, home, many ? list[0].r * 1.9 : list[0].r);
+      const rope = new Rope(id, home, many ? (id === 'encoder' ? 0.79 : 2.54) : list[0].r);
       this.ropes.push(rope);
       const line = new Float64Array(3 * m), homeSide = new Float64Array(3 * m);
       finer(home, n, m, line);
       const d0 = v.set(line[3] - line[0], line[4] - line[1], line[5] - line[2]).normalize();
       carry(line, m, Math.abs(d0.z) < 0.8 ? new Vector3(0, 0, 1) : new Vector3(1, 0, 0), homeSide);
-      const off = list.map((x) => {
+      const off = abreast(list).map((x) => {
         const o = new Float32Array(3 * m);
         for (let j = 0; j < m; j++) {
           const [t, s, b] = frame(line, homeSide, m, j);
-          v.set(x.at[3 * j] / 100 - line[3 * j], x.at[3 * j + 1] / 100 - line[3 * j + 1], x.at[3 * j + 2] / 100 - line[3 * j + 2]);
+          v.set(x[3 * j] - line[3 * j], x[3 * j + 1] - line[3 * j + 1], x[3 * j + 2] - line[3 * j + 2]);
           o.set([v.dot(t), v.dot(s), v.dot(b)], 3 * j);
         }
         return o;
@@ -204,7 +281,7 @@ export class Cables {
       this.strands.push(...strands);
       const s = (j: number) => new Vector3(homeSide[3 * j], homeSide[3 * j + 1], homeSide[3 * j + 2]);
       this.bundles.set(id, {
-        rope, m, line, side: new Float64Array(3 * m), homeSide, off, loose: id === 'encoder' ? evenTwist(off, m) : null, roll: new Float64Array(n), strands,
+        rope, m, line, side: new Float64Array(3 * m), homeSide, off, lay: many ? layOf(off, (rope.gap * (n - 1)) / (m - 1), id === 'encoder', [((STIFF['encoder.a'] - 1) / (n - 1)), (STIFF['encoder.b'] - 1) / (n - 1)]) : null, roll: new Float64Array(n), strands, at: list.map(() => new Float64Array(3 * m)),
         tip: { a: { n: s(0) }, b: { n: s(m - 1) } },
       });
     }
@@ -229,6 +306,12 @@ export class Cables {
   }
 
   setBuild(b: Build): void { this.build = b; }
+
+  /** Radius of the room a loose rope takes at one of its points, with the heat shrink that waits on it. */
+  room(rope: Rope, i: number): number {
+    const s = SLEEVES.find((x) => x.ropes.length === 1 && x.ropes[0] === rope.id);
+    return s && i * rope.gap < s.away + s.length + 1 ? s.loose : rope.r;
+  }
 
   /** Where each rope is drawn to at a moment. */
   private aims(t: number): void {
@@ -293,29 +376,41 @@ export class Cables {
       const a = this.pose(`${rope.id}.a`, t);
       carry(line, m, v.copy(b.tip.a.n).applyQuaternion(a.q), side);
       const many = off.length > 1;
-      if (many) this.untwist(b, t);
       // how much of it lies as in the finished rig, without a hard change from one place to the next
-      let fit: Float64Array | null = null;
-      if (b.loose) {
-        let k = Float64Array.from(rope.pull);
+      let fit: Float64Array | null = null, turn: Float64Array | null = null;
+      if (b.lay) {
+        const near = (r: number) => (_: number, i: number, k: Float64Array) => { let x = 0; for (let q = Math.max(0, i - r); q <= Math.min(n - 1, i + r); q++) x = Math.max(x, k[q]); return x; };
+        let k = Float64Array.from(rope.pull).map(near(3));
         for (let r = 0; r < 6; r++) k = k.map((x, i) => (k[Math.max(0, i - 1)] + 2 * x + k[Math.min(n - 1, i + 1)]) / 4);
         fit = new Float64Array(m);
-        for (let j = 0; j < m; j++) { const u = (j * (n - 1)) / (m - 1), i = Math.min(n - 2, Math.floor(u)); fit[j] = Math.max(b.loose.own[j], k[i] + (k[i + 1] - k[i]) * (u - i)); }
+        for (let j = 0; j < m; j++) { const u = (j * (n - 1)) / (m - 1), i = Math.min(n - 2, Math.floor(u)); fit[j] = Math.max(b.lay.own[j], k[i] + (k[i + 1] - k[i]) * (u - i)); }
+        // its turns run out more slowly, so that it is never wound up tight where it goes into its place
+        turn = fit.slice();
+        for (let j = 1; j < m; j++) turn[j] = Math.max(turn[j], turn[j - 1] - 1 / b.lay.ease);
+        for (let j = m - 2; j >= 0; j--) turn[j] = Math.max(turn[j], turn[j + 1] - 1 / b.lay.ease);
       }
+      if (many) this.untwist(b, t, fit!);
+      const at = b.at;
       off.forEach((o, i) => {
-        const list = b.strands.filter((s) => s.rope === rope.id && s.at.length === 4 * m), per = list.length / off.length;
-        for (let k = 0; k < per; k++) {
-          const s = list[i * per + k];
-          for (let j = 0; j < m; j++) {
-            const [T_, S, B] = frame(line, side, m, j);
-            let x = o[3 * j], y = o[3 * j + 1], z = o[3 * j + 2];
-            if (fit) { const f = fit[j], l = b.loose!.off[i]; x *= f; y = l[3 * j + 1] + (y - l[3 * j + 1]) * f; z = l[3 * j + 2] + (z - l[3 * j + 2]) * f; }
-            s.at[4 * j] = line[3 * j] + T_.x * x + S.x * y + B.x * z;
-            s.at[4 * j + 1] = line[3 * j + 1] + T_.y * x + S.y * y + B.y * z;
-            s.at[4 * j + 2] = line[3 * j + 2] + T_.z * x + S.z * y + B.z * z;
-            s.side[4 * j] = S.x; s.side[4 * j + 1] = S.y; s.side[4 * j + 2] = S.z;
+        for (let j = 0; j < m; j++) {
+          const [T_, S, B] = frame(line, side, m, j);
+          let x = o[3 * j], y = o[3 * j + 1], z = o[3 * j + 2];
+          if (fit) {
+            const f = fit[j], l = b.lay!, q = 2 * (i * m + j), mix = (a: [Float64Array, Float64Array], c: number) => a[1][c] + (a[0][c] - a[1][c]) * f;
+            inRow(i, off.length, l.gap, mix(l.curl, j), at2);
+            const a = l.turn[1][j] + (l.calm[j] - l.turn[1][j]) * turn![j] + (l.turn[0][j] - l.calm[j]) * f, co = Math.cos(a), si = Math.sin(a), p = at2.y + mix(l.rest, q), r = at2.z + mix(l.rest, q + 1);
+            x *= f; y = co * p - si * r; z = si * p + co * r;
           }
+          at[i][3 * j] = line[3 * j] + T_.x * x + S.x * y + B.x * z;
+          at[i][3 * j + 1] = line[3 * j + 1] + T_.y * x + S.y * y + B.y * z;
+          at[i][3 * j + 2] = line[3 * j + 2] + T_.z * x + S.z * y + B.z * z;
         }
+      });
+      if (fit) apart(at, fit, 2 * b.strands[0].at[3] + 0.01);
+      const per = b.strands.length / off.length;
+      b.strands.forEach((s, k) => {
+        const p = at[Math.floor(k / per)];
+        for (let j = 0; j < m; j++) for (let c = 0; c < 3; c++) { s.at[4 * j + c] = p[3 * j + c]; s.side[4 * j + c] = side[3 * j + c]; }
       });
     }
     for (const x of this.board) {
@@ -370,36 +465,99 @@ export class Cables {
     for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { y.at[4 * i + k] = p[3 * i + k]; y.side[4 * i + k] = side[3 * i + k]; }
   }
 
+  /** How far the far end of a bundle is turned about its line against the near end, followed through the whole build: a half turn more is not a half turn less. */
+  private turnsOf(b: Bundle): { t: number[]; at: Float64Array } | null {
+    const { rope, m, homeSide, tip } = b, n = rope.n, file = this.motion?.ropes[rope.id];
+    if (!file) return null;
+    const known = this.turns.get(rope.id);
+    if (known) return known;
+    const x = new Float64Array(3 * n), side = new Float64Array(3 * n), at = new Float64Array(file.t.length), T = this.build.time;
+    const end = (p: Float64Array, a: Pose, z: Pose, i = n - 1): number => {
+      carry(p, n, v.copy(tip.a.n).applyQuaternion(a.q), side);
+      const [tan, s, bi] = frame(p, side, n, i), j = 3 * Math.round((i * (m - 1)) / (n - 1));
+      v.set(homeSide[j], homeSide[j + 1], homeSide[j + 2]).applyQuaternion(z.q);
+      v.addScaledVector(tan, -v.dot(tan));
+      return Math.atan2(v.dot(bi), v.dot(s));
+    };
+    file.t.forEach((t, q) => {
+      shapeAt(file.t, file.x, t, x);
+      at[q] = whole(end(x, T.at(`${rope.id}.a`, t), T.at(`${rope.id}.b`, t)), q ? at[q - 1] : 0);
+    });
+    // in the finished rig it has just the turns it has from point to point
+    const still: Pose = { p: new Vector3(), q: new Quaternion() };
+    let was = 0;
+    for (let i = 0; i < n; i++) was = whole(end(rope.home, still, still, i), was);
+    const by = 2 * Math.PI * Math.round((was - at[at.length - 1]) / (2 * Math.PI));
+    for (let q = 0; q < at.length; q++) at[q] += by;
+    const out = { t: file.t as number[], at };
+    this.turns.set(rope.id, out);
+    return out;
+  }
+
   /** Turn the bundle about its own line so that its wires arrive in the right holes. */
-  private untwist(b: Bundle, t: number): void {
-    const { rope, m, line, side, homeSide, roll } = b, n = rope.n, T = this.build.time;
-    const err = new Float64Array(n), weight = new Float64Array(n);
-    const list = T.dresses.get(rope.id) ?? [];
+  private untwist(b: Bundle, t: number, fit: Float64Array): void {
+    const { rope, m, line, side, homeSide, roll } = b, lay = b.lay!, n = rope.n, T = this.build.time;
+    const err = new Float64Array(n), weight = new Float64Array(n), list = T.dresses.get(rope.id) ?? [], turns = this.turnsOf(b);
+    const A = STIFF[`${rope.id}.a`] ?? 2, Z = n - (STIFF[`${rope.id}.b`] ?? 2);
     for (let i = 0; i < n; i++) {
       const j = Math.round((i * (m - 1)) / (n - 1));
       let o: Pose | null = null, k = 0;
-      if (i < 2 || i > n - 3) { o = this.pose(`${rope.id}.${i < 2 ? 'a' : 'b'}`, t); k = 4; }
-      else if (rope.pull[i] > 0.3) {
-        for (const d of list) if (d.k > 0.3 && t >= d.t0 && i / (n - 1) >= d.a && i / (n - 1) <= d.b) o = this.pose(d.frame, t);
-        k = rope.pull[i];
+      if (i < A || i >= Z) { o = this.pose(`${rope.id}.${i < A ? 'a' : 'b'}`, t); k = 1e3; }
+      else if (rope.pull[i] > 0.01) {
+        for (const d of list) if (d.k > 0 && t >= d.t0 && i / (n - 1) >= d.a && i / (n - 1) <= d.b) o = this.pose(d.frame, t);
+        // the nearer it is to its place, the more it lies as it does there
+        const far = Math.hypot(rope.x[3 * i] - rope.aim[3 * i], rope.x[3 * i + 1] - rope.aim[3 * i + 1], rope.x[3 * i + 2] - rope.aim[3 * i + 2]), p = rope.pull[i];
+        k = (3 * p + 1e3 * Math.max(0, (p - 0.9) / 0.1) ** 3) * Math.exp(-((far / 12) ** 2));
       }
-      if (!o) continue;
+      if (!o || k < 1e-3) continue;
       const [tan, s, bi] = frame(line, side, m, j);
       v.set(homeSide[3 * j], homeSide[3 * j + 1], homeSide[3 * j + 2]).applyQuaternion(o.q);
       v.addScaledVector(tan, -v.dot(tan));
-      let e = Math.atan2(v.dot(bi), v.dot(s));
-      e += 2 * Math.PI * Math.round((roll[i] - e) / (2 * Math.PI));
-      err[i] = e;
+      err[i] = Math.atan2(v.dot(bi), v.dot(s));
       weight[i] = k;
+    }
+    // no more turns than it takes from the point before, counted from either end
+    let i0 = 0, i1 = n - 1, was = 0;
+    const held = (i: number) => i < A || i >= Z || rope.pull[i] > 0.995;
+    for (; i0 < n && (held(i0) || !turns); i0++) if (weight[i0]) was = err[i0] = whole(err[i0], was);
+    if (turns && i0 < n) {
+      const q = Math.max(1, turns.t.findIndex((x) => x >= t)), u = Math.min(1, Math.max(0, (t - turns.t[q - 1]) / (turns.t[q] - turns.t[q - 1] || 1)));
+      let to = t >= turns.t[turns.t.length - 1] ? turns.at[turns.at.length - 1] : turns.at[q - 1] + (turns.at[q] - turns.at[q - 1]) * u;
+      for (; i1 > i0 && held(i1); i1--) if (weight[i1]) to = err[i1] = whole(err[i1], to);
+      for (let i = i0; i <= i1; i++) if (weight[i]) {                       // held in between: the way that is nearest, and lightly where that is not clear
+        const mid = was + ((to - was) * (i - i0 + 1)) / (i1 - i0 + 2);
+        err[i] = whole(err[i], mid);
+        weight[i] *= (1 + Math.cos(err[i] - mid)) / 2;
+      }
     }
     // smooth between the places where it is given (tridiagonal system)
     const c = new Float64Array(n), d = new Float64Array(n), s = 6;
-    for (let i = 0; i < n; i++) {
-      const lo = i > 0 ? s : 0, hi = i < n - 1 ? s : 0, diag = weight[i] + lo + hi + 1e-9, x = diag - lo * (i > 0 ? c[i - 1] : 0);
-      c[i] = hi / x;
-      d[i] = (weight[i] * err[i] + lo * (i > 0 ? d[i - 1] : 0)) / x;
+    const level = () => {
+      for (let i = 0; i < n; i++) {
+        const lo = i > 0 ? s : 0, hi = i < n - 1 ? s : 0, diag = weight[i] + lo + hi + 1e-9, x = diag - lo * (i > 0 ? c[i - 1] : 0);
+        c[i] = hi / x;
+        d[i] = (weight[i] * err[i] + lo * (i > 0 ? d[i - 1] : 0)) / x;
+      }
+      for (let i = n - 1; i >= 0; i--) roll[i] = d[i] + (i < n - 1 ? c[i] * roll[i + 1] : 0);
+    };
+    level();
+    if (rope.id !== 'encoder') {
+      // a ribbon bends over its flat side, not over its edge: it turns that way where it is bent
+      const x = rope.x;
+      for (let i = 1; i < n - 1; i++) {
+        const j = Math.round((i * (m - 1)) / (n - 1)), [tan, S, B] = frame(line, side, m, j);
+        v.set(x[3 * i - 3] - 2 * x[3 * i] + x[3 * i + 3], x[3 * i - 2] - 2 * x[3 * i + 1] + x[3 * i + 4], x[3 * i - 1] - 2 * x[3 * i + 2] + x[3 * i + 5]).divideScalar(rope.gap);
+        v.addScaledVector(tan, -v.dot(tan));
+        const bent = v.lengthSq();
+        if (bent < 1e-5) continue;
+        w.crossVectors(tan, v);
+        const flat = Math.atan2(w.dot(B), w.dot(S)) - (lay.turn[1][j] + (lay.turn[0][j] - lay.turn[1][j]) * fit[j]), to = flat + Math.PI * Math.round((roll[i] - flat) / Math.PI);
+        const k = 150 * bent * Math.cos(to - roll[i]) ** 2 * (1 - fit[j]);
+        err[i] = (err[i] * weight[i] + to * k) / (weight[i] + k || 1);
+        weight[i] += k;
+      }
+      level();
     }
-    for (let i = n - 1; i >= 0; i--) roll[i] = d[i] + (i < n - 1 ? c[i] * roll[i + 1] : 0);
     for (let j = 0; j < m; j++) {
       const u = (j * (n - 1)) / (m - 1), i = Math.min(n - 2, Math.floor(u)), a = roll[i] + (roll[i + 1] - roll[i]) * (u - i);
       const [, S, B] = frame(line, side, m, j), co = Math.cos(a), si = Math.sin(a);
@@ -407,6 +565,9 @@ export class Cables {
     }
   }
 }
+
+/** The same direction as the angle `e`, with the number of full turns that brings it nearest to `to`. */
+const whole = (e: number, to: number): number => e + 2 * Math.PI * Math.round((to - e) / (2 * Math.PI));
 
 const f1 = new Vector3(), f2 = new Vector3(), f3 = new Vector3();
 /** Along, across and the third direction at point j. The vectors are reused. */

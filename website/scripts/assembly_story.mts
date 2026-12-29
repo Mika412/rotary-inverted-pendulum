@@ -8,9 +8,17 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Quaternion, Vector3 } from 'three';
-import { type WireFile } from '../src/assembly/build.ts';
-import { Cables } from '../src/assembly/cables.ts';
-import { LOOP, makeStory, STIFF } from '../src/assembly/story.ts';
+import { SLEEVES, STIFF, type WireFile } from '../src/assembly/build.ts';
+import { Cables, type Rope } from '../src/assembly/cables.ts';
+import { LOOP, makeStory } from '../src/assembly/story.ts';
+
+/** Half the thickness of a rope in its place: some lie flatter there than loose, and some have their heat shrink on. */
+const flat = (r: Rope, i: number) => {
+  if (r.id.startsWith('motor')) return 0.66;
+  if (r.id === 'encoder') return i > 0.67 * r.n ? 0.5 : r.r;
+  const s = SLEEVES.find((x) => x.ropes.includes(r.id));
+  return s && s.ropes.length === 1 && i * r.gap < s.length + 1 ? s.stops[2][1] : r.r;
+};
 
 /** Moments a second. */
 export const RATE = 30;
@@ -43,7 +51,7 @@ export function tell() {
     T.extra.set('motor-shaft', { p: new Vector3(), q: new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), (way * a * Math.PI) / 180) });
     swing.push(shot(end, 'swing', { angle: way * a, moving: ['arm', 'bearing', 'as5600', 'pendulum', 'motor-shaft'] }));
   }
-  const ropes = Object.fromEntries(cables.ropes.map((r) => [r.id, { gap: r.gap, r: r.r, start: Array.from(build.bench.get(r.id)!, round) }]));
+  const ropes = Object.fromEntries(cables.ropes.map((r) => [r.id, { gap: r.gap, r: Array.from({ length: r.n }, (_, i) => round(cables.room(r, i))), flat: Array.from({ length: r.n }, (_, i) => round(flat(r, i))), start: Array.from(build.bench.get(r.id)!, round) }]));
   const story = { frames, swing, ropes };
   return { of: createHash('sha256').update(JSON.stringify(story)).digest('hex').slice(0, 16), ...story };
 }

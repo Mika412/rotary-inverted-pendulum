@@ -19,6 +19,7 @@ def load():
     import bpy
     from mathutils.bvhtree import BVHTree
 
+    import dims as D
     import lib
     import parts
     import wires
@@ -29,6 +30,7 @@ def load():
     P["driver-tmc2209"].matrix_world = parts.driver_place()
     W = wires.build()
     P.update({k: W[k] for k in ("spade-in", "spade-switched", "sleeve-in", "sleeve-switched", "motor-plug", "coil-plug", "encoder-socket-power", "encoder-socket-i2c") if k in W})
+    P["board-wires"] = lib.join("board-wires", [W[w["id"]] for w in D.WIRES])
     bpy.context.view_layer.update()
     for k, o in P.items():
         M = o.matrix_world

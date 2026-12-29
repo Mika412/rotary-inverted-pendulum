@@ -23,7 +23,7 @@ export function turned(x = 0, y = 0, z = 0): Quaternion {
 }
 export const pose = (p: P3 = [0, 0, 0], q = new Quaternion()): Pose => ({ p: v3(p), q: q.clone() });
 export const compose = (a: Pose, b: Pose): Pose => ({ p: b.p.clone().applyQuaternion(a.q).add(a.p), q: a.q.clone().multiply(b.q) });
-function inverse(a: Pose): Pose {
+export function inverse(a: Pose): Pose {
   const q = a.q.clone().invert();
   return { p: a.p.clone().negate().applyQuaternion(q), q };
 }

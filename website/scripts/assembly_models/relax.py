@@ -25,7 +25,7 @@ class Run:
     touch: tuple = ()                   # parts this run is joined to: ignored near its ends
     zone: float = 5.0                   # ...within this distance of an end
     free: bool = True                   # False: an obstacle to the others, never moved
-    mates: tuple = ()                   # runs it shares a sleeve with over its first 5.5 mm
+    mates: tuple = ()                   # sleeves it runs inside, over its first 12 mm
     bond: tuple | None = None           # (run it is moulded to, first index here, first index there, pitch)
     hold: float = .02                   # pull towards the drawn route
     X: np.ndarray = field(default=None, repr=False)
@@ -107,7 +107,7 @@ def settle(runs: dict[str, Run], objects, iters=300, log=False):
         keep = (own[i] != own[j]) | (np.abs(S[i] - S[j]) > 3.2 * D)
         keep &= (mob[i] + mob[j]) > 0
         for a, b in sleeved:
-            keep &= ~((own[i] == a) & (own[j] == b) & (S[i] < 5.5)) & ~((own[j] == a) & (own[i] == b) & (S[j] < 5.5))
+            keep &= ~((own[i] == a) & (own[j] == b) & (S[i] < 12)) & ~((own[j] == a) & (own[i] == b) & (S[j] < 12))
         return i[keep], j[keep], D[keep]
 
     def bodies():

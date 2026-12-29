@@ -73,36 +73,30 @@ def aligned(ws, n):
 
 def ribbon(paths, runs, a, b, n):
     """The motor cable between two of its own points; None runs to that end."""
-    out = []
-    for c in D.RIBBON:
-        p, r = arr(paths[f"coil-{c}"][0]), runs[f"coil-{c}"]
-        i, j = (r.hank[0] if x == "in" else r.hank[1] if x == "out" else x for x in (a, b))
-        if a is None:                                     # plug to ribbon: the loose part has its own length per wire
-            k = round(n * .45)
-            out.append(np.r_[even(p[:r.first + 1], k)[:-1], even(p[r.first:j + 1], n - k + 1)])
-        else:
-            out.append(even(p[i:None if b is None else j + 1], n))
-    return out
+    P, R = [arr(paths[f"coil-{c}"][0]) for c in D.RIBBON], [runs[f"coil-{c}"] for c in D.RIBBON]
+
+    def abreast(ps, m):                                   # their points go in fours: the same place along the ribbon
+        q = arc(sum(ps) / len(ps))
+        i = np.interp(np.linspace(0, q[-1], m), q, np.arange(len(q)))
+        return [np.stack([np.interp(i, np.arange(len(p)), p[:, k]) for k in range(3)], 1) for p in ps]
+    if a is None:                                         # plug to ribbon: the loose part has its own length per wire
+        k = round(n * .45)
+        flat = abreast([p[r.first:r.hank[0] + 1] for p, r in zip(P, R)], n - k + 1)
+        return [np.r_[even(p[:r.first + 1], k)[:-1], f] for p, r, f in zip(P, R, flat)]
+    m = min(len(p) - r.hank[1] for p, r in zip(P, R))
+    return abreast([p[len(p) - m:] for p in P], n)
 
 
 def cables(paths, runs):
     """Every wire that hangs free at some moment: [(material, radius, points)] in the order they run together."""
     P = {k: arr(v[0]) for k, v in paths.items()}
-    gp = P["shrink-minus"]
     out = {
         "power-in": [("pvc_red_p", D.POWER_OD / 2, even(P["power-in"], 120))],
         "power-switched": [("pvc_black_p", D.POWER_OD / 2, even(P["power-switched"], 120))],
         "encoder": [(f"pvc_{D.ENCODER[n][1]}", D.LOOM_OD / 2, p) for n, p in zip(("VCC", "GND", "SCL", "SDA"), aligned([paths[f"enc-{n}"][0] for n in ("vcc", "gnd", "scl", "sda")], 300))],
     }
-    # the three ground leads run together inside the sleeve, up to the jack
-    for k, name in enumerate(("gnd-board", "gnd-loop-1", "gnd-loop-2")):
-        a = 2 * np.pi * k / 3
-        off = np.array([.62 * np.cos(a), 0, .62 * np.sin(a)])
-        stop = int(np.argmin(np.linalg.norm(gp - P[name][0], axis=1)))
-        s = arc(gp)
-        lead = gp[:max(2, stop)] + off * np.clip(s[:max(2, stop)] / 7, .35, 1)[:, None]
-        w = np.r_[lead, P[name][2:]]
-        out[name] = [("pvc_black", D.THIN_OD / 2, even(w, 90))]
+    for name in ("gnd-board", "gnd-loop-1", "gnd-loop-2"):
+        out[name] = [("pvc_black", D.THIN_OD / 2, even(P[name], 90))]
     out["motor-a"] = [(f"ribbon_{c}", wires.RIBBON_OD / 2, p) for c, p in zip(D.RIBBON, ribbon(paths, runs, None, "in", 130))]
     out["motor-b"] = [(f"ribbon_{c}", wires.RIBBON_OD / 2, p) for c, p in zip(D.RIBBON, ribbon(paths, runs, "out", None, 90))]
     return out

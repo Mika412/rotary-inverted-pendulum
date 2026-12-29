@@ -7,9 +7,9 @@
  * motion.json, so what was checked is what is seen.
  */
 import { Quaternion, Vector3 } from 'three';
-import { centreline, FEET, hole, LOOSE, nets, linked, NODES, SLEEVES, type Build, type Joint, type WireFile } from './build.ts';
+import { centreline, even, FEET, hole, LOOSE, nets, linked, NODES, SLEEVES, STIFF, type Build, type Joint, type WireFile } from './build.ts';
 import rig from './rig.json' with { type: 'json' };
-import { apply, compose, pose, Timeline, turned, v3, type P3, type Pose, type View } from './timeline.ts';
+import { apply, compose, inverse, pose, Timeline, turned, v3, type P3, type Pose, type View } from './timeline.ts';
 import type { Driver } from './types.ts';
 
 const size = rig.size as unknown as Record<string, number[]>;
@@ -20,11 +20,27 @@ const RAISE = 1.55;
 const PLUGS: P3 = [0, -38, 89];
 /** Where the encoder cable comes free above the post, along its length. */
 export const LOOP = 0.486;
+/** And where it goes into the groove of the arm. */
+const GROOVE = 0.665;
 /** Where the board is put together: the middle of it. */
 const WORK: P3 = [-64, -88, 0];
 const B = 'protoboard';
-/** How many points at an end of a wire go with what it is fixed to, where that is more than two. */
-export const STIFF: Record<string, number> = { 'encoder.b': 10 };
+
+/** The short wires in the order they go in: one that passes under another goes before it. */
+export function stacked(board: WireFile['board']): string[] {
+  const line = Object.fromEntries(Object.entries(board).map(([id, w]) => [id, even(Float64Array.from(w.at, (c) => c / 100), 160)]));
+  const below = (a: string, b: string) => {
+    let near = 1.35, dz = 0;
+    for (let i = 0; i < 160; i++) for (let j = 0; j < 160; j++) {
+      const p = line[a], q = line[b], d = Math.hypot(p[3 * i] - q[3 * j], p[3 * i + 1] - q[3 * j + 1]);
+      if (d < near) { near = d; dz = q[3 * j + 2] - p[3 * i + 2]; }
+    }
+    return dz > 0.3;
+  };
+  const left = ['vmot', 'gnd-link', 'gnd-nano', 'step', 'dir', 'v5-driver', 'v5-mode', 'vin', 'enable'], out: string[] = [];
+  while (left.length) out.push(...left.splice(Math.max(0, left.findIndex((id) => !left.some((o) => o !== id && below(o, id)))), 1));
+  return out;
+}
 
 export function makeStory(wires: WireFile, driver: Driver): Build {
   const T = new Timeline(), joints: Joint[] = [], bench = new Map<string, Float64Array>();
@@ -42,6 +58,7 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     const q = new Quaternion().setFromAxisAngle(to, (roll * Math.PI) / 180).multiply(new Quaternion().setFromUnitVectors(h.d, to));
     return { q, p: v3(at).sub(h.p.applyQuaternion(q)) };
   };
+  const tipAt = (end: string): P3 => { const { p } = tip(end); return [p.x, p.y, p.z]; };
   const long = (rope: string) => {
     const h = homes[rope];
     let L = 0;
@@ -102,7 +119,7 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
   rest('jack-nut', -30, 114, side);
   rest('switch', -2, 116);
   // to the right: the motor and what holds it
-  rest('motor-heatsink', 100, -50);
+  rest('motor-heatsink', 94, -36);
   rest('motor', 156, -66);
   T.add('motor-shaft', middle('motor-shaft'), 'motor');
   rest('bracket', 156, 22);
@@ -119,13 +136,13 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
   // the wires: both ends lie somewhere, and the wire makes its own curve between them
   const lay = (id: string, a: Pose, b: Pose, frame: { a?: string; b?: string } = {}) => {
     for (const [e, at] of [['a', a], ['b', b]] as const) { const t = tip(`${id}.${e}`); T.add(`${id}.${e}`, [t.p.x, t.p.y, t.p.z], frame[e] ?? null, at); }
-    const n = NODES[id], h = homes[id], out = new Float64Array(3 * n), gap = long(id) / (n - 1), stiff = STIFF[`${id}.b`] ?? 2;
+    const n = NODES[id], h = homes[id], out = new Float64Array(3 * n), gap = long(id) / (n - 1), stiff = STIFF[`${id}.b`] ?? 2, bent = STIFF[`${id}.a`] ?? 2;
     const node = (i: number, e: 'a' | 'b') => apply(T.at(`${id}.${e}`, 0), new Vector3(h[3 * i], h[3 * i + 1], h[3 * i + 2]));
     // the ends as they are, and between them the one curve that is as long as the rest of the wire
-    for (let i = 0; i < 2; i++) node(i, 'a').toArray(out, 3 * i);
+    for (let i = 0; i < bent; i++) node(i, 'a').toArray(out, 3 * i);
     for (let i = n - stiff; i < n; i++) node(i, 'b').toArray(out, 3 * i);
-    const p0 = node(1, 'a'), d0 = p0.clone().sub(node(0, 'a')).normalize(), p1 = node(n - stiff, 'b'), d1 = p1.clone().sub(node(n - stiff + 1, 'b')).normalize();
-    const m = n - stiff - 1, L = m * gap;
+    const p0 = node(bent - 1, 'a'), d0 = p0.clone().sub(node(bent - 2, 'a')).normalize(), p1 = node(n - stiff, 'b'), d1 = p1.clone().sub(node(n - stiff + 1, 'b')).normalize();
+    const m = n - stiff - bent + 1, L = m * gap;
     const curve = (s: number) => {
       const M = 400, line: Vector3[] = [], run = [0];
       for (let i = 0; i <= M; i++) {
@@ -138,20 +155,26 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     let lo = 0.1, hi = 4 * L;
     for (let i = 0; i < 40; i++) { const s = (lo + hi) / 2; if (curve(s).all < L) lo = s; else hi = s; }
     const { line, run, all } = curve(lo);
-    for (let i = 1, k = 1; i < m; i++) { const want = (all * i) / m; while (run[k] < want) k++; line[k - 1].clone().lerp(line[k], (want - run[k - 1]) / (run[k] - run[k - 1])).toArray(out, 3 * (i + 1)); }
+    for (let i = 1, k = 1; i < m; i++) { const want = (all * i) / m; while (run[k] < want) k++; line[k - 1].clone().lerp(line[k], (want - run[k - 1]) / (run[k] - run[k - 1])).toArray(out, 3 * (i + bent - 1)); }
     bench.set(id, out);
   };
-  lay('gnd-loop-1', hold('gnd-loop-1.a', [-150, -44, 0.8], [1, 0.3, 0]), hold('gnd-loop-1.b', [-82, -44, 0.8], [-1, 0.3, 0]));
-  lay('gnd-loop-2', hold('gnd-loop-2.a', [-150, -31, 0.8], [1, 0.3, 0]), hold('gnd-loop-2.b', [-82, -31, 0.8], [-1, 0.3, 0]));
-  lay('gnd-board', hold('gnd-board.a', [-72, -52, 1.8], [-1, 0, 0]), hold('gnd-board.b', [-94, -52, 1.8], [1, 0, 0]));
+  lay('gnd-loop-1', hold('gnd-loop-1.a', [-128, -42, 0.8], [1, 0.3, 0]), hold('gnd-loop-1.b', [-60, -42, 0.8], [-1, 0.3, 0]));
+  lay('gnd-loop-2', hold('gnd-loop-2.a', [-128, -29, 0.8], [1, 0.3, 0]), hold('gnd-loop-2.b', [-60, -29, 0.8], [-1, 0.3, 0]));
+  lay('gnd-board', hold('gnd-board.a', [-66, -53, 0.8], [-1, 0.2, 0]), hold('gnd-board.b', [-100, -53, 0.8], [1, 0.2, 0]));
   lay('power-switched', hold('power-switched.a', [-72, -16, 1.4], [-1, 0.2, 0]), hold('power-switched.b', [-170, -16, 3], [1, 0.2, 0]));
-  lay('power-in', hold('power-in.a', [-172, 2, 2.3], [1, 0.2, 0]), hold('power-in.b', [-72, 2, 3], [-1, 0.2, 0]));
-  lay('encoder', hold('encoder.a', [-134, -62, 1.2], [-1, 0, 0]), put(PLUGS, [-122, -150, 5.1], turned(0, 180, 90)));
+  lay('power-in', hold('power-in.a', [-60, 146, 2.3], [1, 0.2, 0]), hold('power-in.b', [40, 146, 3], [-1, 0.2, 0]));
+  lay('encoder', put(tipAt('encoder.a'), [-126, -76, 0.6]), put(PLUGS, [-122, -150, 5.1], turned(0, 180, 90)));
   const plug = middle('motor-plug'), pins = middle('coil-plug');
   lay('motor-a', put(plug, [68, -108, 2.5], turned(0, 0, 180)), pose(), { b: 'hank' });
   lay('motor-b', pose(), put(pins, [222, -106, 1.3], turned(0, -90, 90)), { a: 'hank' });
-  /** What carries the red lead while it is bent. */
-  T.add('carry', [0, 0, 0], null, pose([-130, -3, -24]));
+  /** The ends of the three ground leads, side by side: first bent up, so that the heat shrink goes on from above. */
+  const BEND: P3 = [-8.2, 20.2, 21.2];
+  /** In the bend each lead turns a part of the way, so that they stay side by side there. */
+  const BENT = [['bunch', 1], ['bunch-2', 0.64], ['bunch-3', 0.2]] as const;
+  for (const [id, f] of BENT) T.add(id, BEND, 'base', put(BEND, BEND, turned(74 * f, 0, 0)));
+  /** The short lead has no bend to go round: its end stands out a little above the others until they are bent down. */
+  const axis = tip('gnd-board.a').d;
+  T.add('ahead', BEND, 'bunch', { q: new Quaternion(), p: axis.clone().multiplyScalar(-0.8).add(v3([0.45, 0, 0])) });
   T.centres.set('encoder.b', v3(PLUGS));
   T.centres.set('motor-a.a', v3(plug));
   T.centres.set('motor-b.b', v3(pins));
@@ -160,7 +183,10 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
   child('motor-plug', 'motor-a.a');
   child('coil-plug', 'motor-b.b');
   for (const [n, end] of [['in', 'power-in.b'], ['switched', 'power-switched.b']]) { child(`spade-${n}`, end); child(`sleeve-${n}`, end); }
-  for (const s of SLEEVES) { T.add(s.id, [0, 0, 0], 'base'); T.ramps.set(`on:${s.id}`, [{ t0: -1e9, t1: -1e9, from: 1, to: 1 }]); }
+  // the red heat shrink is on its lead from the start, the black one lies beside the leads
+  T.add('shrink-plus', [0, 0, 0], 'base');
+  T.ramps.set('on:shrink-plus', [{ t0: -1e9, t1: -1e9, from: 1, to: 1 }]);
+  T.add('shrink-minus', [0, 0, 0], null, pose([-118, -53, 1.9]));
 
   // --- helpers ---------------------------------------------------------------------------
 
@@ -199,10 +225,10 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
   T.step('wires', () => {
     T.look(view([-56, -104, 6], 62, 46));
     T.clock += 0.2;
-    each(['vmot', 'vin', 'gnd-link', 'gnd-nano', 'v5-driver', 'v5-mode', 'step', 'enable', 'dir'], 0.42, (id) => T.move(id, { parent: B, from: [0, 0, 11], lift: 20, time: 1.1 }));
+    each(stacked(wires.board), 0.42, (id) => T.move(id, { parent: B, from: [0, 0, 11], lift: 20, time: 1.1 }));
   });
 
-  const LOOPS = ['gnd-loop-1', 'gnd-loop-2'] as const;
+  const LOOPS = ['gnd-loop-2', 'gnd-loop-1'] as const;
   T.step('underside', () => {
     T.look(view([-62, -92, 10], 52, 48));
     T.clock += 0.2;
@@ -220,22 +246,22 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     // it runs up through the holes to the other side
     for (const w of rig.wires) for (const h of [w.from, w.to]) { joints.push(top(h)); const u = T.ramps.get(`u:${h}`)![0]; T.ramps.set(`t:${h}`, [{ ...u, t0: u.t0 + 0.05 }]); }
     // two leads from below
-    each(LOOPS, 0.35, (id, i) => {
+    each(LOOPS, 0.8, (id, i) => {
       const t = T.clock;
       T.move(`${id}.b`, { parent: B, from: [0, 0, -9], lift: 40, time: 1.2 });
       T.clock = t;
-      T.move(`${id}.a`, { parent: B, to: stand(`${id}.a`, 0.72, [0.16 - 0.1 * i, -1, -0.06]), lift: 40, time: 1.2 });
+      T.move(`${id}.a`, { parent: B, to: stand(`${id}.a`, 0.72, [0.7 - 0.75 * i, -1, -0.06]), lift: 40, time: 1.2 });
       T.dress(id, B, { a: 0.76, b: 1, time: 0.7, after: -0.55 });
       T.clock += 0.2;
     });
-    solder(['K20', 'K19'].map((h) => ({ id: `g:${h}`, on: B, at: hole(h, -rig.mm.pcb - 0.2), dir: [0, 0, -1], r: 1.15, h: 0.9 })), 0.2);
-    T.path(B, [work(52, turned(0, 270, 0)), work(5.6, turned(0, 360, 0))], { time: 1.4 });
+    solder(['K19', 'K20'].map((h) => ({ id: `g:${h}`, on: B, at: hole(h, -rig.mm.pcb - 0.2), dir: [0, 0, -1], r: 1.15, h: 0.9 })), 0.2);
+    T.path(B, [work(52, turned(0, 270, 0)), work(5.6, turned(0, 360, 0))], { time: 1.9 });
     // and bent up round the edge of the board
-    each(LOOPS, 0.3, (id, i) => {
+    each(LOOPS, 0.15, (id, i) => {
       const t = T.clock;
-      T.dress(id, B, { a: 0.5, b: 1, time: 0.9 });
+      T.dress(id, B, { a: 0.5, b: 1, time: 0.6 });
       T.clock = t;
-      T.move(`${id}.a`, { to: stand(`${id}.a`, 0.5, [0.06 - 0.06 * i, -0.06, 1]), lift: 0, time: 0.9 });
+      T.move(`${id}.a`, { to: stand(`${id}.a`, 0.5, [0.06 - 0.23 * i, -0.06, 1]), lift: 0, time: 0.9 });
     });
   });
 
@@ -244,22 +270,22 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     T.clock += 0.2;
     const t = T.clock;
     // the thick lead stands up by itself
-    const here = T.at(B, t), up = compose(here, stand('power-switched.b', 0.06, [0.1, 0.03, 1]));
+    const here = T.at(B, t), up = compose(here, stand('power-switched.b', 0.06, [0.32, 0.1, 1]));
     T.path('power-switched.b', [hold('power-switched.b', [-122, -30, 104], [0.55, -0.25, -0.8]), up], { time: 1.7 });
     T.fix('power-switched.b', B);
     T.clock = t;
-    T.path('power-switched.a', [hold('power-switched.a', [-68, -56, 34], [-0.55, 0.25, 0.8]), compose(here, pose([0, 0, 12])), here], { time: 1.7 });
+    T.path('power-switched.a', [hold('power-switched.a', [-68, -56, 34], [-0.55, 0.25, 0.8]), compose(here, pose([-1.2, 1.2, 12])), here], { time: 1.7 });
     T.fix('power-switched.a', B);
     T.clock = t + 1.0;
     T.move('gnd-board.b', { parent: B, from: IN, lift: 26, time: 1.3 });
     T.clock = t + 1.0;
-    T.move('gnd-board.a', { parent: B, to: stand('gnd-board.a', 0.78, [-0.1, -0.2, 1]), from: IN, lift: 34, time: 1.3 });
+    T.move('gnd-board.a', { parent: B, to: stand('gnd-board.a', 0.78, [-0.12, 0.1, 1]), from: IN, lift: 34, time: 1.3 });
     T.dress('gnd-board', B, { a: 0.8, b: 1, time: 0.4, after: -0.4 });
     T.wait(0.1);
     solder([top('A6', 1.35, 1.3), top('C7')], 0.2);
     // four thin wires between the sockets of the Nano
-    T.move('encoder.a', { parent: B, from: [0, -3, 24], lift: 36, time: 1.4 });
-    T.dress('encoder', B, { a: 0, b: 0.12, time: 0.7, after: -0.5 });
+    T.move('encoder.a', { parent: B, from: [0, 0, 26], lift: 40, time: 1.6 });
+    T.dress('encoder', B, { a: 0, b: 0.12, time: 0.01 });
     T.wait(0.2);
     solder(['K18', 'J18', 'F19', 'E19'].map((h) => top(h, 0.85, 0.6)), 0.12);
   });
@@ -314,31 +340,51 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     T.ramp(`shrink:${id}`, 1, 0.4, 0.55);
     T.clock += 0.95;
   };
+  const THREE = ['gnd-board', 'gnd-loop-2', 'gnd-loop-1'] as const;           // from the driver outwards
   T.step('power', () => {
     T.look(view([0, 4, 36], 72, 52));
     T.clock += 0.2;
-    // the three ground leads to the outer contact
-    each(['gnd-loop-1', 'gnd-loop-2', 'gnd-board'], 0.2, (id) => {
-      T.path(`${id}.a`, [pose(id === 'gnd-board' ? [0, -6, 6] : [-6, -10, 18]), pose()], { parent: 'base', time: 1.2 });
-      T.dress(id, B, { a: 0, b: 1, time: 1.0, after: -0.85 });
+    // the three ground leads side by side, the heat shrink over them, then bent down onto the outer contact
+    const first = new Vector3();
+    for (const id of THREE) first.addScaledVector(tip(`${id}.a`).p, 1 / 3);
+    each(THREE, 0.9, (id) => {
+      // held taut over its place, then let down: a slack one would lie on the driver
+      const way: P3[] = id === 'gnd-board' ? [[-2, 3.8, -3.2], [-1.2, 0.5, -0.2]] : [[-2.5, 8.8, 5.6], [-2.2, 2.5, 1.5]];
+      T.path(`${id}.a`, [...way.map((p) => pose(p)), pose()], { parent: id === 'gnd-board' ? 'ahead' : 'bunch', time: 1.2 });
+      const parts: [string, number][] = id === 'gnd-board' ? [['ahead', 13], ['base', 1e3]] : [['bunch', 9.7], ['bunch-2', 12.5], ['bunch-3', 15.3], ['base', 1e3]];
+      parts.forEach(([frame, to], i) => T.dress(id, frame, { a: i ? (parts[i - 1][1] + 0.01) / long(id) : 0, b: Math.min(1, to / long(id)), ...(id === 'gnd-board' ? { time: 0.5, after: -0.53 - 0.5 * i } : { time: 1.0, after: -0.8 }) }));
     });
-    T.ramp('gather:shrink-minus', 1, 0.4, -0.4);
-    T.wait(0.1);
+    const over = new Quaternion().setFromUnitVectors(new Vector3(1, 0, 0), axis), off = (mm: number) => ({ q: over, p: first.clone().addScaledVector(axis, -mm) });
+    T.ramp('gather:shrink-minus', 1, 0.01);
+    const s = SLEEVES[0];
+    const lift = compose(inverse(T.at('bunch', T.clock)), pose([-96, -44, 84]));           // over the encoder cable
+    T.path(s.id, [{ q: over, p: lift.p }, off(s.length + 44), off(s.length + 6)], { parent: 'bunch', time: 1.7 });
+    T.ramp(`on:${s.id}`, 1, 0.6);
+    T.wait(0.7);
+    const down = T.clock;
+    for (const [id, f] of BENT) { T.clock = down; T.spin(id, [1, 0, 0], -74 * f, 0.8, { about: BEND }); }
+    T.clock = down;
+    T.path('ahead', [pose()], { time: 0.8 });
+    for (const id of THREE) { T.fix(`${id}.a`, 'base'); T.dress(id, 'base', { time: 0.3 }); }
     solder([lug('lug-minus', 'gnd-board.a', 1.15, 1.0)], 0.1, 0.35);
     cover('shrink-minus');
-    // the red lead, bent to its shape above the box, then down and onto both contacts
+    // the red lead: one end to the centre contact, the rest of it held up out of the way
     const t = T.clock;
-    T.path('carry', [pose([-84, -18, 96]), pose([0, -9, 50]), pose([0, -9, 0]), pose()], { parent: 'base', time: 2.8 });
-    for (const e of ['a', 'b']) { T.clock = t; T.path(`power-in.${e}`, [pose()], { parent: 'carry', time: 1.7 }); }
-    T.dress('power-in', 'carry', { a: 0, b: 1, time: 0.9, after: -0.75 });
-    T.clock = t + 2.8;
-    for (const e of ['a', 'b']) T.fix(`power-in.${e}`, 'base');
-    T.dress('power-in', 'base', { time: 0.01 });
+    T.path('power-in.a', [hold('power-in.a', [-16, 66, 112], [0.6, 0.2, -0.3]), pose([-4, -30, 46]), pose([0, -8, 11]), pose()], { parent: 'base', time: 2.2 });
+    T.dress('power-in', 'base', { a: 0, b: 0.12, time: 0.6, after: -0.6 });
+    T.clock = t;
+    T.path('power-in.b', [hold('power-in.b', [-50, 34, 114], [0.6, -0.4, -0.5]), hold('power-in.b', [22, -32, 86], [-0.35, 0.6, -0.5])], { parent: 'base', time: 2.2 });
     solder([lug('lug-plus', 'power-in.a', 1.25, 1.1)], 0.1, 0.35);
     cover('shrink-plus');
+    // then round the box and onto the lower blade of the switch
+    const r = T.clock;
+    T.path('power-in.b', [hold('power-in.b', [28, -20, 74], [-0.75, -0.3, 0.4]), pose([2, -14, 14]), pose([0, -11, 0]), pose()], { parent: 'base', time: 2.2 });
+    T.clock = r;
+    T.dress('power-in', 'base', { a: 0, b: 1, time: 1.3, after: 0.9 });
+    T.clock = r + 2.2;
     // and the lead that stands in the box, bent round to the other contact
     const u = T.clock;
-    T.path('power-switched.b', [hold('power-switched.b', [14, -22, 74], [-0.6, 0.6, -0.1]), pose([2, -12, 14]), pose([0, -10, 0]), pose()], { parent: 'base', time: 2.0 });
+    T.path('power-switched.b', [hold('power-switched.b', [14, -22, 74], [-0.6, 0.6, -0.1]), pose([2, -14, 14]), pose([0, -11, 0]), pose()], { parent: 'base', time: 2.0 });
     T.clock = u;
     T.dress('power-switched', 'base', { a: 0, b: 1, time: 1.25, after: 0.9 });
     T.clock = u + 2.0;
@@ -373,7 +419,7 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     T.path('motor-a.a', [put(plug, [-32, -17, 60], turned(0, 90, 0))], { parent: 'hank', time: 1.5 });
     T.dress('motor-a', 'hank', { a: 0.42, b: 1, time: 0.9, after: -0.75 });
     T.clock = t + 1.9;
-    T.path('hank', [pose([0, -2.5, 20]), pose([0, 0, 9]), pose()], { time: 1.3 });
+    T.path('hank', [pose([-1.2, -0.8, 30]), pose([-1.6, -2.2, 18]), pose([0, 0, 9]), pose()], { time: 1.4 });
     T.fix('motor-b.b', 'base');
     T.fix('motor-a.a', 'base');
     for (const id of ['motor-a', 'motor-b']) T.dress(id, 'base', { a: id === 'motor-a' ? 0.42 : 0, b: 1, time: 0.01 });
@@ -386,9 +432,9 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     const m = middle('bracket');
     T.path('bracket', [put(m, [84, -40, 118]), put(m, [30, -14, 122]), pose([0, 0, 39])], { parent: 'base', time: 1.8 });
     T.dress('motor-a', 'base', { a: 0.42, b: 0.92, k: 0, time: 0.7 });
-    T.path('motor-a.a', [put(plug, [-37, -22, 80], turned(0, 70, 0)), put(plug, [-39.5, -10, 95.5], turned(0, 15, 0)), pose([-7, 0, 39])], { parent: 'base', time: 1.0 });
+    T.path('motor-a.a', [put(plug, [-37, -22, 80], turned(0, 70, 0)), put(plug, [-38.5, -10, 95.5], turned(0, 15, 0)), pose([-7, 0, 39])], { parent: 'base', time: 1.0 });
     T.fix('motor-a.a', 'bracket');
-    T.dress('motor-a', 'bracket', { a: 0, b: 0.28, time: 0.6 });
+    T.dress('motor-a', 'bracket', { a: 0, b: 0.28, time: 0.6, after: 0.2 });
     T.move('motor-a.a', { to: pose(), lift: 0, time: 0.4 });
     T.wait(0.3);
     T.dress('motor-a', 'base', { a: 0.28, b: 1, time: 1.5 });
@@ -413,7 +459,7 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     // it slides, so that the cable runs along the slit into the post, and goes down
     T.move('lid', { to: pose([0, 0, 24]), lift: 0, time: 0.8 });
     T.move('lid', { to: pose(), lift: 0, time: 1.2 });
-    T.dress('encoder', 'base', { a: 0.43, b: LOOP, time: 0.8, after: -0.7 });
+    T.dress('encoder', 'base', { a: 0.43, b: LOOP, time: 0.9, after: -1.3 });
     T.look(view([0, -14, 62], 98, 32), 1.4);
     T.path('encoder.b', [put(PLUGS, [-14, -8, 176], turned(-55, 0, 180)), put(PLUGS, [-26, -46, 118], turned(-20, 0, 180)), put(PLUGS, HANG, over)], { parent: 'base', time: 1.4 });
   });
@@ -433,12 +479,12 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     T.path('encoder.b', [put(PLUGS, [-26, -54, 112], over), put(PLUGS, [4, -46, 128], over), compose(LAID, pose([0, 0, -27]))], { parent: 'base', time: 1.8 });
     // the cable is held over its groove, then both go in together
     T.clock -= 0.8;
-    T.dress('encoder', 'arm', { a: 0.68, b: 0.89, k: 1, time: 0.9, rise: -27 });
+    T.dress('encoder', 'arm', { a: GROOVE, b: 0.89, k: 1, time: 0.9, rise: -27 });
     T.wait(0.95);
     const s = T.clock;
     T.move('encoder.b', { to: LAID, lift: 0, time: 0.9 });
     T.clock = s;
-    T.dress('encoder', 'arm', { a: 0.68, b: 1, k: 1, time: 0.9 });
+    T.dress('encoder', 'arm', { a: GROOVE, b: 1, k: 1, time: 0.9 });
     T.wait(0.95);
     T.fix('encoder.b', 'arm');
   });
@@ -450,7 +496,7 @@ export function makeStory(wires: WireFile, driver: Driver): Build {
     T.path('arm', [put(c, [21, c[1], 106], roll(205)), put(c, [7, c[1], 124], roll(285)), put(c, [0, c[1], c[2] + 22], roll(360))], { parent: 'motor-shaft', time: 1.7 });
     T.move('arm', { to: pose(), lift: 0, time: 0.9 });
     T.clock = t + 1.8;
-    T.dress('encoder', 'base', { a: LOOP, b: 0.68, k: 1, time: 0.8 });
+    T.dress('encoder', 'base', { a: LOOP, b: GROOVE, k: 1, time: 0.8 });
     T.clock = t + 2.6;
   });
 
